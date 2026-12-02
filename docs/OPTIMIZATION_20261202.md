@@ -128,3 +128,19 @@ python scripts/benchmark_mcp_validation.py \
 
 正式效能量測應在其他重度測試停止時執行。Benchmark 會執行所指定 Git revision
 中的 Python module，只應使用已信任、不可變的 repository commit。
+
+
+## Chromium response-wait 收尾修正
+
+PR 17 的實際 Chromium job 通過 workflow 12/12 與 MCP management 14/14，但完整
+log 同時出現 4 筆 `Response.finished()` 的背景 task 在 browser close 時拋出
+`Target closed`。鎖定的 Playwright 實作在 response 已完成後仍保留另一個等待
+page/context close 的 task；應用的四個測試呼叫點恰好對應這四筆診斷。
+
+依照追加的 [O-AG-04 規格](OPTIMIZATION_20261202_SPEC.md#o-ag-04-browser-response-wait-cleanup-follow-up)，
+四個等待點改用公開的 `Response.body()` 等待完整 finite JSON response，不再建立
+該 target-close watcher。這些 response 是刻意延遲的 status／submission／management
+回覆，不是 SSE stream；所有 stale identity、view ownership、畫面更新與資源清理
+assertions 保留。Production code、Playwright 版本及所有 CI gates 沒有變更，也沒有
+隱藏或抑制錯誤訊息。此後續修正的實際 26 項 Chromium checks、完整 log 與其餘 gates
+以對應 PR 的 exact-head CI artifacts 為準。
