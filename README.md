@@ -29,6 +29,7 @@ stay local unless explicitly configured otherwise.
 
 ## Contents
 
+- [Technical inventory — models, embeddings, tokenizers, MCP and tools](docs/TECHNICAL_INVENTORY.md)
 - [12-layer coverage](#12-layer-coverage)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
@@ -1018,8 +1019,9 @@ UID 10001. Set a secret value or its matching file, not both.
 
 Embedding and document tokenization run in RAGs. Agentic's `rag.search` tool
 uses the configured knowledge service, so each workflow follows its active
-collection/index profile. Start with the model browser in the sibling RAGs
-checkout:
+document/index profile. `rag.search` calls the RAG document query API; it does
+not search the separate Collections API. Start with the model browser in the
+sibling RAGs checkout:
 
 ```bash
 ../RAGs/.venv/bin/rags models list

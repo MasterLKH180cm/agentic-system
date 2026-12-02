@@ -1,5 +1,9 @@
 # Agentic System v0.5 architecture
 
+The [technical inventory](TECHNICAL_INVENTORY.md) lists implemented model routes,
+the companion embedding/tokenizer selection, MCP and tool contracts, deployment
+options, limits and validation boundaries with links to their source files.
+
 This document describes the current implementation. The acceptance contract is
 [SPEC_V05.md](SPEC_V05.md), extending [SPEC_V04.md](SPEC_V04.md), [SPEC_V03.md](SPEC_V03.md) and
 [SPEC_V02.md](SPEC_V02.md). The historical v0.3 checks
