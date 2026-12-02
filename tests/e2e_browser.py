@@ -260,7 +260,7 @@ def run_submission_polish(page, services, report, artifacts):
     with page.expect_response(lambda response: response.url == url and
                               response.request.post_data_json["goal"] == older_goal) as delivered:
         delayed[0][0].fulfill(response=delayed[0][1])
-    delivered.value.finished()
+    delivered.value.body()
     page.unroute(url, overlapping_acknowledgements)
     flush_render(page)
     require(displayed_result(page) is None and page.locator("#run").input_value() == "",
@@ -495,7 +495,7 @@ def run(page, services, report, artifacts):
     refresh(page, second, "completed")
     with page.expect_response(lambda response: response.url == old_status_url) as delivered:
         delayed[0][0].fulfill(response=delayed[0][1])
-    delivered.value.finished()
+    delivered.value.body()
     flush_render(page)
     require(displayed_result(page)["id"] == second, "Stale status fetch overwrote the new workflow")
     report["checks"].append({"id": EXPECTED[5], "passed": True, "actual_response_delayed": True})
@@ -512,7 +512,7 @@ def run(page, services, report, artifacts):
     refresh(page, second, "completed")
     with page.expect_response(lambda response: response.url == submission_url) as delivered:
         delayed[0][0].fulfill(response=delayed[0][1])
-    delivered.value.finished()
+    delivered.value.body()
     flush_render(page)
     require(page.locator("#run").input_value() == second and displayed_result(page)["id"] == second,
             "Stale submission replaced the view after credentials changed")

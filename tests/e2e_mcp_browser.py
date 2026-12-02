@@ -268,7 +268,7 @@ def run(page, services, report, artifacts):
     with page.expect_response(lambda result: result.url == url and
                               result.request.headers.get("authorization") == "Bearer " + services.mcp_admin) as response:
         delayed[0][0].fulfill(response=delayed[0][1])
-    response.value.finished()
+    response.value.body()
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     require(page.locator('#mcp-selection option[value="browser-connection"]').count() == 0,
             "A stale management response exposed another tenant's connection")
