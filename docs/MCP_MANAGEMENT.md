@@ -392,13 +392,29 @@ an external operation. Short-lived sessions close after each operation.
 | Concurrent protocol sessions | 8 per process, shared by stdio and HTTP; admission exhaustion returns 503 |
 | Incoming protocol data | 262,144 bytes (256 KiB) per stdio frame or complete HTTP response stream, before JSON parsing; HTTP compression/redirects rejected |
 | Each input/output schema | 8,192 UTF-8 bytes (8 KiB); bounded supported JSON Schema subset |
+| Successful schema admission cache | 128 entries per process, keyed by the complete canonical schema; failures are not cached |
 | Discovered/authorized catalog | 196,608 UTF-8 bytes |
 | Arguments per call | 16,384 UTF-8 bytes (16 KiB) |
 | Result envelope | 65,536 UTF-8 bytes (64 KiB) |
 | Target operation timeout | 0.1–60 seconds, default 15 seconds; worker deadline can stop sooner |
 
-Remote schema references, recursive schema contracts and unbounded regular
-expression validation are rejected. Missing optional dependencies, malformed
+Schema references must be canonical local JSON pointers beginning with
+`#/$defs/`. Standard `~0` and `~1` pointer escapes remain supported; percent-encoded
+fragments, malformed escapes, remote references, recursive contracts and
+unbounded regular expression validation are rejected. Runtime validation uses
+an explicit registry with no external resource retrieval. Invalid UTF-8 and
+reference-resolution failures become sanitized contract errors.
+
+The schema cache stores successful contract checks, with a fresh schema copy
+returned to each caller. It does not retain grants, requester identities,
+credentials, arguments or results. Every payload is validated, and live database
+revisions/grants are checked before dispatch and after response as described
+above. Target fingerprints are shared only within one snapshot construction;
+there is no cross-request authorization cache or extra hot-reload delay.
+The [2026-12-02 review](OPTIMIZATION_20261202.md) records mutation, eviction,
+concurrency, reference and revocation regressions plus cold/warm measurements.
+
+Missing optional dependencies, malformed
 catalogs, unsupported results and remote tool failures are explicit failures.
 The implementation supports stdio and Streamable HTTP; it does not install
 arbitrary packages, expose an unrestricted URL fetcher, provide a code sandbox,

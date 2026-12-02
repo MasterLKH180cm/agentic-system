@@ -46,6 +46,7 @@ stay local unless explicitly configured otherwise.
 - [MCP clients](#mcp-clients)
 - [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
 - [Validation and limits](#validation-and-limits)
+- [2026-12-02 regression and measured MCP optimization](docs/OPTIMIZATION_20261202.md)
 
 ## 12-layer coverage
 
@@ -1404,6 +1405,15 @@ include definitions/revisions, with no endpoint credentials. See the
 [acceptance specification](docs/MCP_MANAGEMENT_SPEC.md).
 
 ## Validation and limits
+
+The [2026-12-02 regression and optimization review](docs/OPTIMIZATION_20261202.md)
+records the complete local core gate, current two-service MCP acceptance and
+reproducible cold/warm validation measurements. MCP schema admission now uses a
+bounded 128-entry cache; every payload and current permission is still checked.
+Canonical local schema references and an explicit no-retrieval registry preserve
+the supported validation boundary. See the [raw benchmark](docs/mcp-validation-optimization-20261202.json)
+for the full workload results and limits, and the matching PR's CI artifacts for
+PostgreSQL, storage, browser, runtime and deployment gates.
 
 The [uv workflow review](docs/UV_WORKFLOW_REVIEW.md) records this migration's
 local validation and new database-selection tests. The versioned evidence below

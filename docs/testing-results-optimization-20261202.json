@@ -1,0 +1,88 @@
+{
+  "schema_version": "optimization-testing-v1",
+  "date": "2026-12-02",
+  "baseline_commit": "6c16d8968e33b1e9e7cfbf13a706929959beb147",
+  "source_hashes": {
+    "agentic/mcp_management.py": "695473b967d706e8606181d74e81c586c607e54424e05c2d486e1ce9b6e17c73",
+    "scripts/benchmark_mcp_validation.py": "5b590b44fb7a863d99c480cf893aa994e1721c62a79b2fb714c085b06a9ca03e",
+    "tests/test_mcp_reference_security.py": "d490e386a4bcee3e17ec06db31d6ad04869a4a1504b7a4e857f6cf143aa3d540",
+    "tests/test_mcp_schema_cache.py": "84147ee13dc013dab9c192a5c8bf25bfe786974af66dbc1c22b2ddec2e75ef05",
+    "tests/test_mcp_validation_benchmark.py": "3e9e172954741b6ac10f3ec0dd38ec39d92a727e5f4b0a8a451cb9555b848652"
+  },
+  "core": {
+    "selection": "unit or (integration and not external)",
+    "collected": 1244,
+    "selected": 1222,
+    "deselected": 22,
+    "selected_layers": {
+      "unit": 712,
+      "integration": 510
+    },
+    "deselected_resources": {
+      "external": 22,
+      "postgres": 20,
+      "redis": 1,
+      "s3": 1
+    },
+    "junit": {
+      "tests": 1222,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "coverage": {
+      "scope": "complete production Python package; ordinary parent-process unit+integration",
+      "files": 28,
+      "line_percent": 91.55555555555556,
+      "branch_percent": 85.40723981900453,
+      "minimum_lines": 85,
+      "minimum_branches": 75,
+      "passed": true
+    },
+    "elapsed_seconds": 105.023
+  },
+  "managed_rag_mcp": {
+    "schema_version": "managed-rag-mcp-e2e-v1",
+    "passed": true,
+    "checks": [
+      "Dedicated mcp_reader upstream credential has only read/query/MCP and denies writes/model generation",
+      "Actual rags.mcp_server subprocess discovery via managed Agent API",
+      "Actual worker mcp.call -> RAG stdio -> authenticated RAG /query with generate:false",
+      "Returned fixture text and original session-policy source preserved inside external MCP result",
+      "Actual list_knowledge_documents call uses the same dedicated mcp_reader credential",
+      "Cross-tenant target discovery, connection lookup, execution and result access denied",
+      "Independent tenant-bound RAG credential cannot retrieve the fixture source",
+      "Hot disable immediately rejects new submissions and a queued pinned call on the existing worker",
+      "Configuration audit records actor/action/revision without tool contents"
+    ],
+    "storage": {
+      "agent": "sqlite",
+      "rags": "sqlite"
+    },
+    "transports": [
+      "stdio"
+    ],
+    "model_provider": "offline",
+    "upstream_rag_role": "mcp_reader",
+    "real_rag_service": true,
+    "real_agent_api": true,
+    "real_worker": true,
+    "mocked_tool_handlers": false,
+    "cleanup_verified": true,
+    "elapsed_seconds": 5.01,
+    "measured_at": "2026-12-02T08:49:21.119694+00:00"
+  },
+  "benchmark_report": "mcp-validation-optimization-20261202.json",
+  "ci_scope": "This file records local evidence; use the matching PR head CI artifacts for PostgreSQL, Redis/S3, Chromium, model runtime and deployment results.",
+  "benchmark_contract_followup": {
+    "passed": 11,
+    "skipped": 0,
+    "purpose": "After independent review: exclude prior-result cleanup and identify benchmark script; formal 7-pair measurement rerun."
+  },
+  "benchmark_final_source_hashes": {
+    "baseline_mcp_management_sha256": "b52aec69a2951a20dbfb573a50b50b76544d9618f7f8c8b4a1efea54fb607671",
+    "optimized_mcp_management_sha256": "695473b967d706e8606181d74e81c586c607e54424e05c2d486e1ce9b6e17c73",
+    "benchmark_script_sha256": "e1665cb94731d9a13d05f67337c99aefaede9ceda8410fc741cb87dfd9c5d24e"
+  },
+  "benchmark_final_test_sha256": "0c9ffce8a11aa5f6a456b223df4a938f54dc6209b33d9efc5af8a13bbeb40d8d"
+}
