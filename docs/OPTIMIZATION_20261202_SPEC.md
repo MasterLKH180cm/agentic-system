@@ -77,3 +77,24 @@ production behavior. Do not perform unrelated framework or UI rewrites.
   a dated review, exact final test counts and separate bounded benchmark results.
 - Request review using only `@codex review`; resolve actionable findings, verify
   the final PR head and all required CI, then merge the tested source.
+
+
+## O-AG-04: browser response-wait cleanup follow-up
+
+The exact-head CI for PR 17 passed all 26 workflow/MCP browser checks but emitted
+four unhandled `Response.finished()` task exceptions while closing the browser.
+Inspection of the locked Playwright implementation shows that each call leaves
+its losing target-closed watcher pending after the response finishes; that
+watcher raises when the page/context closes. The four application-test call
+sites await delayed finite JSON replies, not streaming bodies.
+
+- Replace only those four waits with the public `Response.body()` completion
+  API, which awaits the same complete finite reply without creating the
+  `Response.finished()` target-closed watcher.
+- Keep all real transport delays, stale-response/identity assertions, view
+  flushing, request ownership and browser/service cleanup assertions unchanged.
+- Do not suppress asyncio diagnostics, patch Playwright internals, or change
+  production code or dependency versions.
+- Run actual Chromium workflow and MCP management gates with all 26 checks,
+  inspect their complete logs for the diagnosed task exception, and retain
+  the full unchanged CI gate set and exact-head Codex review before merge.
