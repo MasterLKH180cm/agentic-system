@@ -32,3 +32,16 @@ Review inventory counts/defaults against source; validate Markdown destinations
 and existing documentation checks. Preserve all runtime security and execution
 contracts. Run repository regression tests and the real two-service smoke before
 publishing the final result, then require CI/review on the exact published head.
+
+## README publication requirements
+
+The repository README must provide an in-page technical specification summary,
+not just navigation to a separate document. Include actual model selectors,
+route adapters, model defaults and budgets; the companion's six embedding
+providers, 22 presets and eight tokenizer choices; the three named stdio MCP
+tools; six public tools and two internal steps; and workflow, storage, identity,
+memory and observability boundaries. Explain that embeddings/tokenizers run in
+RAGs and distinguish JSON-plan execution from native model function calling.
+Keep existing quick-start commands and detailed anchors usable, link further
+details rather than duplicating long operational instructions, and validate
+Markdown destinations plus the existing real two-service smoke and CI gates.
