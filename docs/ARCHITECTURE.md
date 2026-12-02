@@ -25,6 +25,7 @@ evidence separately from the historical versioned reports and published CI.
 | Workflow store | Runs, ordered steps, lease tokens, absolute deadlines, checkpoints, definitions, memory, usage reservations, artifact provenance, events |
 | RAGs | Document/index lifecycle, authorized retrieval, source citations; its provider calls have a separate cost boundary |
 | Model gateway | Agent planning and synthesis, ordered purpose routes, reservations, usage reconciliation, output allowances |
+| Managed MCP clients | Operator-approved transports, tenant connection/grant revisions, bounded discovery, authorized external-tool dispatch; RAGs may be one approved source |
 | Artifact backend | Bounded content-addressed JSON objects in local storage or configured S3 |
 
 The default Compose deployment runs four services: PostgreSQL 17 with pgvector
@@ -62,7 +63,7 @@ with their existing owners. No LiteLLM SDK dependency enters either application.
 
 `Settings` reads operational environment variables once per process.
 `AGENT_FEATURES_FILE` supplies a JSON boolean map; `AGENT_FEATURES_JSON`
-overrides individual entries. The eighteen-key manifest in `agentic/features.py`
+overrides individual entries. The nineteen-key manifest in `agentic/features.py`
 controls optional interfaces, orchestration modes, tools, model generation,
 fallback and telemetry. Unknown keys, non-booleans and invalid selected files
 fail startup. Permissions do not bypass provider/dependency requirements.
@@ -93,6 +94,8 @@ MCP bridge reflect these capabilities; server-side guards remain authoritative.
 MCP also rechecks permissions when invoked. UI/docs routes are absent when
 those interfaces are disabled; other disabled operations return an explicit
 `403 feature_disabled`. Feature changes require API and worker recreation.
+Managed MCP connection, grant and catalog changes use database revisions and
+do not require process recreation; see [MCP management](MCP_MANAGEMENT.md).
 API capabilities and MCP use the same resolved provider set: `offline`,
 `openai`, `anthropic`, `inkling` and `routed`. The latter describes explicit
 routes resolved from the offline default; it is not an environment-selector
@@ -348,6 +351,20 @@ persist exception types rather than provider bodies. Telemetry excludes source
 text, prompts, credentials, and exception messages from attributes. Protected
 run records intentionally retain results, citations, checkpoints, and memory;
 they require retention policy, database access controls, and backups.
+
+Managed MCP connections add a tenant control plane in the existing database.
+Operators declare fixed stdio/Streamable HTTP targets with exact tenant/tool
+ceilings; `mcp_admin` identities manage connections and grants, while requesters
+can only use explicitly granted tools. The typed `mcp.call` dispatcher uses a
+snapshotted revision and target fingerprint. Current subject grants, live tool
+schema and approval requirements are checked before dispatch; changed or
+revoked results are rejected again after the response. Database edits take
+effect without process restart. Target, credential, identity-role and feature
+configuration remains startup-owned; identity/scope/service-contract changes
+also require a new `config_version` or target ID. This does not retract an
+already-dispatched effect or reauthenticate a queued request against a live IdP.
+Disable the connection or revoke its subject/tool grant to stop pending MCP
+calls. See the [acceptance contract](MCP_MANAGEMENT_SPEC.md).
 
 The implementation does not provide a managed secret vault, tamper-evident audit
 chain, external task queue, worker autoscaler, deterministic history replay,

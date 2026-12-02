@@ -8,7 +8,7 @@ from typing import Mapping
 
 
 FEATURE_DEFAULTS = MappingProxyType(dict.fromkeys((
-    "dag", "agent_loop", "ui", "api_docs", "sse", "webhooks", "mcp", "registry",
+    "dag", "agent_loop", "ui", "api_docs", "sse", "webhooks", "mcp", "mcp_client", "registry",
     "memory", "artifacts", "approvals", "rag_search", "synthesis", "math", "merge",
     "model_generation", "model_fallback", "telemetry",
 ), True))
@@ -16,6 +16,7 @@ TOOL_FEATURES = MappingProxyType({
     "rag.search": "rag_search", "model.summarize": "synthesis", "math.calculate": "math",
     "data.merge": "merge", "memory.search": "memory", "artifact.publish": "artifacts",
     "agent.run": "agent_loop", "workflow.plan": "dag",
+    "mcp.call": "mcp_client",
 })
 MAX_CONFIG_BYTES = 16_384
 

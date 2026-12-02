@@ -1,8 +1,12 @@
 """Immutable definitions and policy intersections, resolved before execution."""
+from copy import deepcopy
+
 from agentic.config import Settings
 from agentic.features import Features
+from agentic.mcp_management import MCPManager
 from agentic.schemas import (
-    ALL_TOOLS, READ_ONLY_TOOLS, REGISTRY_MODELS, PolicyDefinition, Step, WorkflowIn, offline_plan,
+    ALL_TOOLS, CONDITIONAL_TOOLS, MCPCallArgs, READ_ONLY_TOOLS, REGISTRY_MODELS,
+    PolicyDefinition, Step, WorkflowIn, offline_plan,
 )
 from agentic.store import Store
 
@@ -35,23 +39,29 @@ class ControlPlane:
             raise PermissionError("Definition grants namespaces outside server policy")
         if kind == "workflows":
             self.validate_steps(definition.steps, policy.model_dump(), features=self.settings.features,
-                                online=self.settings.provider != "offline")
+                                online=self.settings.provider != "offline", allow_unbound_mcp=True)
         return self.store.register(tenant, kind, definition.model_dump())
 
     @staticmethod
     def validate_steps(
         steps: list[Step], specification: dict, *, loop: bool = False,
-        features: Features | None = None, online: bool = False,
+        features: Features | None = None, online: bool = False, allow_unbound_mcp: bool = False,
     ) -> None:
         permissions = features if features is not None else Features()
         snapshot = specification.get("feature_flags")
         permissions.require("agent_loop" if loop else "dag", snapshot)
         allowed = set(specification.get("allowed_tools", ALL_TOOLS))
         if loop:
-            allowed &= READ_ONLY_TOOLS
+            allowed &= READ_ONLY_TOOLS | CONDITIONAL_TOOLS
         if len(steps) > specification.get("max_steps", 24):
             raise PermissionError("Plan exceeds policy step limit")
         for step in steps:
+            if step.tool == "mcp.call" and not allow_unbound_mcp:
+                arguments = MCPCallArgs.model_validate(step.args).model_dump()
+                binding = MCPManager.validate_call(specification.get("mcp_bindings", []), arguments, loop=loop)
+                # The caller/model cannot remove an effect's approval gate.
+                step.approval_required = bool(step.approval_required or binding["approval_required"]
+                                              or not binding["read_only"])
             permissions.require_tool(step.tool, snapshot=snapshot, online=online,
                                      approval_required=step.approval_required)
             if step.tool not in allowed or step.tool == "workflow.plan":
@@ -85,7 +95,7 @@ class ControlPlane:
                 for step in offline_plan(payload.goal):
                     features.require_tool(step.tool)
 
-    def resolve(self, tenant: str, payload: WorkflowIn) -> tuple[WorkflowIn, dict]:
+    def resolve(self, tenant: str, payload: WorkflowIn, *, mcp_snapshot: list | None = None) -> tuple[WorkflowIn, dict]:
         self.validate_submission_features(payload)
         server = self.server_policy(tenant).model_dump()
         policy = server
@@ -114,6 +124,15 @@ class ControlPlane:
         if namespace not in namespaces:
             raise PermissionError("Workflow memory namespace is not allowed")
 
+        bindings = deepcopy(mcp_snapshot or [])
+        if payload.runtime_mode == "agent_loop":
+            bindings = [binding for binding in bindings
+                        if binding.get("read_only") is True and binding.get("approval_required") is False]
+        if not bindings:
+            allowed.discard("mcp.call")
+        if "mcp.call" not in allowed:
+            bindings = []
+
         def bounded(name: str, extra: int | None = None) -> int:
             maximum = min(server[name], policy[name], extra if extra is not None else server[name])
             requested = getattr(payload, name)
@@ -135,6 +154,7 @@ class ControlPlane:
             "rag_admission_profile_ids": list(self.settings.rag_admission_profile_ids),
             "runtime_mode": payload.runtime_mode,
             "allowed_tools": sorted(allowed), "allowed_namespaces": sorted(namespaces),
+            "mcp_bindings": bindings,
             "memory_namespace": namespace,
             "max_steps": min(server["max_steps"], policy["max_steps"]),
             "max_rounds": bounded("max_rounds", agent["max_rounds"] if agent else None),
@@ -158,7 +178,9 @@ class ControlPlane:
             self.validate_steps(steps, specification, features=self.settings.features,
                                 online=self.settings.provider != "offline")
         elif payload.steps is not None:
-            steps = payload.steps
+            # Approval normalization must not alter the caller payload used by
+            # the durable idempotency fingerprint after resolution.
+            steps = [step.model_copy(deep=True) for step in payload.steps]
             self.validate_steps(steps, specification, features=self.settings.features,
                                 online=self.settings.provider != "offline")
         elif self.settings.provider != "offline":

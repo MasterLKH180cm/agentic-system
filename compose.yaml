@@ -6,6 +6,8 @@ x-agent-env: &agent-env
   AGENT_API_KEY: "${AGENT_API_KEY}"
   AGENT_KEYS_JSON: "${AGENT_KEYS_JSON:?Run python scripts/bootstrap_compose.py first}"
   AGENT_APPROVER_KEYS_JSON: "${AGENT_APPROVER_KEYS_JSON:?Run python scripts/bootstrap_compose.py first}"
+  AGENT_MCP_ADMIN_KEYS_JSON: "${AGENT_MCP_ADMIN_KEYS_JSON:-}"
+  AGENT_MCP_TARGETS_JSON: "${AGENT_MCP_TARGETS_JSON:-}"
   AGENT_DATABASE_URL: "${AGENT_DATABASE_URL:?Run python scripts/bootstrap_compose.py first}"
   AGENT_PG_POOL_SIZE: "${AGENT_PG_POOL_SIZE:-4}"
   AGENT_PG_POOL_TIMEOUT: "${AGENT_PG_POOL_TIMEOUT:-5}"

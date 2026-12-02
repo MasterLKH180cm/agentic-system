@@ -16,10 +16,11 @@ import jwt
 
 
 ROLE_SCOPES = {
-    "reader": {"workflow:read", "registry:read", "memory:read", "usage:read"},
+    "reader": {"workflow:read", "registry:read", "memory:read", "usage:read", "mcp:read"},
     "requester": {"workflow:read", "workflow:write", "registry:read", "registry:write",
-                  "memory:read", "memory:write", "usage:read"},
-    "approver": {"workflow:read", "workflow:approve", "registry:read"},
+                  "memory:read", "memory:write", "usage:read", "mcp:read", "mcp:use"},
+    "approver": {"workflow:read", "workflow:approve", "registry:read", "mcp:read"},
+    "mcp_admin": {"mcp:read", "mcp:manage"},
 }
 
 
@@ -89,6 +90,34 @@ class Authenticator:
             raise ValueError("Requester and approver credentials must be disjoint")
         if self.production and any(len(k) < 24 for k in self.approvers):
             raise ValueError("Production approver credentials require at least 24 characters")
+        # A requester may invoke explicitly granted tools, but cannot install a
+        # connection or grant itself a new capability. Administration is opt-in
+        # even in development; there is no well-known default admin credential.
+        raw_admins = os.getenv("AGENT_MCP_ADMIN_KEYS_JSON") or "{}"
+
+        def unique_admins(pairs):
+            result = {}
+            for key, tenant in pairs:
+                if key in result:
+                    raise ValueError("Duplicate MCP administrator credential")
+                result[key] = tenant
+            return result
+
+        try:
+            if len(raw_admins.encode("utf-8")) > 16_384:
+                raise ValueError("MCP administrator configuration exceeds its size limit")
+            self.mcp_admins = json.loads(raw_admins, object_pairs_hook=unique_admins)
+        except (ValueError, UnicodeError, RecursionError) as exc:
+            raise ValueError("Invalid MCP administrator credential configuration") from exc
+        if not isinstance(self.mcp_admins, dict) or any(
+            not isinstance(key, str) or not key or not isinstance(tenant, str)
+            or tenant not in config.rag_keys for key, tenant in self.mcp_admins.items()
+        ):
+            raise ValueError("MCP administrator keys must map credentials to configured tenants")
+        if set(self.mcp_admins) & (set(config.keys) | set(self.approvers)):
+            raise ValueError("MCP administrator, requester and approver credentials must be disjoint")
+        if self.production and any(len(key) < 24 for key in self.mcp_admins):
+            raise ValueError("Production MCP administrator credentials require at least 24 characters")
         self.issuer = os.getenv("AGENT_OIDC_ISSUER", "")
         self.audience = os.getenv("AGENT_OIDC_AUDIENCE", "")
         jwks_url = os.getenv("AGENT_OIDC_JWKS_URL", "")
@@ -136,6 +165,9 @@ class Authenticator:
         for key, tenant in self.approvers.items():
             if hmac.compare_digest(token.encode(), key.encode()):
                 return self._principal(tenant, "approval:" + hashlib.sha256(key.encode()).hexdigest()[:16], {"approver"})
+        for key, tenant in self.mcp_admins.items():
+            if hmac.compare_digest(token.encode(), key.encode()):
+                return self._principal(tenant, "mcp-admin:" + hashlib.sha256(key.encode()).hexdigest()[:16], {"mcp_admin"})
         if self.jwks is not None:
             try:
                 header = jwt.get_unverified_header(token)

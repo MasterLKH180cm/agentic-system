@@ -24,20 +24,22 @@ def create(directory: Path) -> list[Path]:
     )
     clients = {"RAGS_API_KEY": token, "RAGS_URL": "http://127.0.0.1:8000"}
     if FULL_STACK:
-        requester, approver = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        requester, approver, mcp_admin = (secrets.token_urlsafe(32) for _ in range(3))
         values.update({
             "AGENT_DB_PASSWORD": secrets.token_urlsafe(32),
             "AGENT_API_KEY": requester,
             "AGENT_APPROVER_API_KEY": approver,
+            "AGENT_MCP_ADMIN_API_KEY": mcp_admin,
             "AGENT_KEYS_JSON": json.dumps({requester: "local"}),
             "AGENT_APPROVER_KEYS_JSON": json.dumps({approver: "local"}),
+            "AGENT_MCP_ADMIN_KEYS_JSON": json.dumps({mcp_admin: "local"}),
             "AGENT_RAG_KEYS_JSON": json.dumps({"local": token}),
             "AGENT_RAG_API_KEY": token,
         })
         values["AGENT_DATABASE_URL"] = (
             "postgresql://agent_app:" + values["AGENT_DB_PASSWORD"] + "@postgres:5432/agentic"
         )
-        clients.update(AGENT_API_KEY=requester, AGENT_APPROVER_API_KEY=approver,
+        clients.update(AGENT_API_KEY=requester, AGENT_APPROVER_API_KEY=approver, AGENT_MCP_ADMIN_API_KEY=mcp_admin,
                        AGENT_URL="http://127.0.0.1:8001")
     lines, replaced = [], set()
     for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines():

@@ -14,6 +14,8 @@ from agentic.features import FeatureDisabled
 from agentic.interfaces import install_interfaces
 from agentic.limits import BodyLimitMiddleware
 from agentic.memory import Memory
+from agentic.mcp_api import install_mcp_api
+from agentic.mcp_management import MCPManager
 from agentic.model import ModelGateway
 from agentic.schemas import ApprovalIn, MemoryIn, NAME_PATTERN, REGISTRY_MODELS, WorkflowIn
 from agentic.store import QueueFull, Store
@@ -58,11 +60,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     tools = Tools(config, model, store)
     control = ControlPlane(store, config)
     memory = Memory(store, config.features)
+    mcp_manager = MCPManager(store, config.mcp)
     app.state.store = store
     app.state.authenticator = auth
     app.state.control = control
     app.state.model = model
     app.state.tools = tools
+    app.state.mcp_manager = mcp_manager
     install_telemetry(app, allowed=config.features.enabled("telemetry"))
 
     async def submit_workflow(payload: WorkflowIn, tenant: str, *, principal=None) -> dict:
@@ -76,7 +80,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "tenant": tenant, "namespace": original["specification"].get("memory_namespace", "default"),
                     })
                 return duplicate
-            compiled, specification = await run_sync(control.resolve, tenant, payload)
+            # Explicit plans that never call MCP must remain independent of the
+            # tenant's external catalog (including catalog size/availability).
+            # Pin a saved workflow's selected immutable version before inspecting
+            # it, so a concurrent newer version cannot change the decision.
+            resolved_payload = payload
+            needs_mcp = payload.runtime_mode == "agent_loop" or config.provider != "offline"
+            if payload.steps is not None:
+                needs_mcp = any(step.tool == "mcp.call" for step in payload.steps)
+            elif payload.workflow_id:
+                definition = await run_sync(store.definition, tenant, "workflows", payload.workflow_id,
+                                            payload.workflow_version)
+                if definition is None:
+                    raise LookupError("Workflow definition not found")
+                resolved_payload = payload.model_copy(update={"workflow_version": definition["version"]})
+                needs_mcp = any(step.get("tool") == "mcp.call" for step in definition["steps"])
+            mcp_snapshot = []
+            if (needs_mcp and principal is not None and "mcp:use" in principal.scopes
+                    and config.features.enabled("mcp_client")):
+                mcp_snapshot = await run_sync(mcp_manager.snapshot, tenant, principal.subject)
+            compiled, specification = await run_sync(control.resolve, tenant, resolved_payload, mcp_snapshot=mcp_snapshot)
             if principal is not None:
                 specification["requester_subject"] = principal.subject
                 auth.require(principal, "workflow:write", {"tenant": tenant, "namespace": specification["memory_namespace"]})
@@ -318,6 +341,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Artifact not found")
         return item
 
+    install_mcp_api(app, config=config, store=store, auth=auth, manager=mcp_manager)
     install_interfaces(app, store, submit_workflow, auth, config)
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=512_000)
     return app

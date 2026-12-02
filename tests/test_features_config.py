@@ -54,7 +54,7 @@ def test_unset_database_url_retains_explicit_sqlite_path(database_environment, t
 
 
 def test_manifest_defaults_and_snapshot_permissions_are_immutable():
-    expected = {"dag", "agent_loop", "ui", "api_docs", "sse", "webhooks", "mcp", "registry",
+    expected = {"dag", "agent_loop", "ui", "api_docs", "sse", "webhooks", "mcp", "mcp_client", "registry",
                 "memory", "artifacts", "approvals", "rag_search", "synthesis", "math", "merge",
                 "model_generation", "model_fallback", "telemetry"}
     assert set(FEATURE_DEFAULTS) == expected

@@ -9,6 +9,7 @@ from agentic.config import Settings
 from agentic.async_io import OffloadBusy, renew_lease, run_sync
 from agentic.features import FeatureDisabled
 from agentic.model import ModelGateway
+from agentic.mcp_management import MCPConfigurationError, MCPContractError, MCPToolError
 from agentic.store import BudgetExceeded, LeaseLost, Store, deadline_result
 from agentic.telemetry import get_telemetry, span
 from agentic.tools import Tools
@@ -80,6 +81,11 @@ class Worker:
                 # No unbounded retry queue. The durable lease/attempt policy
                 # recovers this unfinished execution when capacity returns.
                 LOG.warning("persistence capacity occupied run=%s step=%s", job["run_id"], job["id"])
+            except (MCPConfigurationError, MCPContractError, MCPToolError) as exc:
+                # Repeating an invalid pinned contract/configuration or an
+                # explicit business rejection cannot repair it. Only genuine
+                # transport failures retain the bounded idempotent retry policy.
+                await run_sync(self.store.fail, job, type(exc).__name__ + ": MCP operation rejected", terminal=True)
             except Exception as exc:
                 # Exceptions may carry provider bodies or secrets. Persist only type.
                 error = type(exc).__name__ + ": tool execution failed"
