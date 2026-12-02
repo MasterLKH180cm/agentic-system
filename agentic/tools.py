@@ -4,6 +4,7 @@ import asyncio
 import math
 from copy import deepcopy
 from dataclasses import dataclass
+import hashlib
 import json
 import re
 from typing import Any, Awaitable, Callable
@@ -21,9 +22,23 @@ from agentic.evidence import (
 from agentic.model import ModelGateway
 from agentic.control import ControlPlane
 from agentic.memory import Memory
-from agentic.schemas import ALL_TOOLS, ARGUMENT_MODELS, Step
+from agentic.mcp_management import MCPManager
+from agentic.schemas import ALL_TOOLS, ARGUMENT_MODELS, CONDITIONAL_TOOLS, Step
 from agentic.store import LeaseLost, Store
 from agentic.storage_adapters import ArtifactStore
+
+
+def _bounded_tool_json(value: Any, message: str) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(message)
+    try:
+        # Count the actual UTF-8 JSON payload, not ASCII escape expansion. The
+        # existing 100000-byte ceiling still applies to every tool and input.
+        size = len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError(message) from None
+    if size > 100000:
+        raise ValueError(message)
 
 
 def safe_calculate(expression: str) -> float | int:
@@ -134,6 +149,7 @@ class Tools:
         self.model = model
         self.store = store or model.store
         self.memory = Memory(self.store, config.features)
+        self.mcp = MCPManager(self.store, config.mcp)
         self.artifacts = ArtifactStore(config.features) if config.features.enabled("artifacts") else None
         self.registry = {}
         for tool in (
@@ -142,6 +158,7 @@ class Tools:
             RegisteredTool("math.calculate", self._calculate),
             RegisteredTool("data.merge", self._merge),
             RegisteredTool("memory.search", self._memory_search),
+            RegisteredTool("mcp.call", self._mcp_call, read_only=False),
             RegisteredTool("artifact.publish", self._publish, read_only=False, approval_required=True),
             RegisteredTool("agent.run", self._agent, internal=True),
             RegisteredTool("workflow.plan", self._plan, internal=True),
@@ -158,6 +175,7 @@ class Tools:
     def describe(self) -> list[dict]:
         return [
             {"name": name, "read_only": tool.read_only, "approval_required": tool.approval_required,
+             "conditional_permissions": name in CONDITIONAL_TOOLS,
              "enabled": self.config.features.tool_enabled(name, online=self.config.provider != "offline"),
              "arguments": ARGUMENT_MODELS[name].model_json_schema()}
             for name, tool in self.registry.items() if not tool.internal
@@ -171,8 +189,7 @@ class Tools:
             self.config.features.require("registry", snapshot)
         self.config.features.require_tool(job["tool"], snapshot=snapshot, online=self.config.provider != "offline",
                                           approval_required=bool(job.get("approval_required")))
-        if len(json.dumps(inputs)) > 100000:
-            raise ValueError("Tool inputs exceed size limit")
+        _bounded_tool_json(inputs, "Tool inputs exceed size limit")
         name = job["tool"]
         tool = self.registry.get(name)
         if tool is None:
@@ -180,17 +197,63 @@ class Tools:
         args = ARGUMENT_MODELS[name].model_validate(job.get("args", {})).model_dump()
         if name != "workflow.plan" and name not in specification.get("allowed_tools", ALL_TOOLS):
             raise PermissionError("Tool is not allowed by the snapshotted policy")
-        if job.get("in_agent_loop") and (not tool.read_only or tool.internal):
+        if job.get("in_agent_loop") and (tool.internal or (not tool.read_only and name not in CONDITIONAL_TOOLS)):
             raise PermissionError("Adaptive plans can only execute read-only tools")
         if tool.approval_required and not job.get("approved"):
             raise PermissionError("Separate human approval is required")
         result = await tool.handler(job, args, inputs)
-        if not isinstance(result, dict) or len(json.dumps(result)) > 100000:
-            raise ValueError("Tool result exceeds size limit")
+        _bounded_tool_json(result, "Tool result exceeds size limit")
         return result
 
     async def _calculate(self, job, args, inputs) -> dict:
         return {"expression": args["expression"], "value": safe_calculate(args["expression"])}
+
+    async def _mcp_call(self, job, args, inputs) -> dict:
+        specification = job.get("specification", {})
+        binding = MCPManager.validate_call(specification.get("mcp_bindings", []), args,
+                                           loop=bool(job.get("in_agent_loop")))
+        if job.get("in_agent_loop") and job.get("approval_required"):
+            raise PermissionError("Approval-gated MCP calls require an explicit DAG")
+        if binding["approval_required"] or not binding["read_only"] or job.get("approval_required"):
+            self.config.features.require("approvals", specification.get("feature_flags"))
+            if not job.get("approval_required") or not job.get("approved"):
+                raise PermissionError("Separate human approval is required for this MCP tool")
+        subject = specification.get("requester_subject")
+        if not isinstance(subject, str) or not subject:
+            raise PermissionError("MCP execution requires the authenticated workflow requester")
+        # The dispatch identity is stable across retries and lease recovery, but
+        # distinct for separate workflows and agent-loop rounds. The target's
+        # operator-attested idempotency contract remains authoritative.
+        operation_id = "mcp-" + hashlib.sha256(json.dumps(
+            [job["tenant"], job["run_id"], job["id"], args], sort_keys=True,
+            ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        remote = await self.mcp.invoke(job["tenant"], subject, args, binding, operation_id)
+        result = {"mcp": remote, "provenance": {
+            "kind": "external_mcp", "connection_id": binding["connection_id"],
+            "revision": binding["revision"], "tool": binding["tool"],
+            "trust": "unassessed_external_tool_output",
+        }}
+        if not binding["read_only"]:
+            return result
+        # Never import upstream citation IDs, arithmetic values, retrieval
+        # assessments or calibrated admission claims into trusted result fields.
+        # A local citation records only the bounded text this dispatch returned.
+        texts = [item["text"] for item in remote.get("content", [])
+                 if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)]
+        text = "\n".join(texts)[:4000]
+        if not text.strip():
+            structured = remote.get("structured_content", remote.get("structuredContent"))
+            if structured is not None:
+                text = json.dumps(structured, ensure_ascii=False, allow_nan=False, sort_keys=True)[:4000]
+        if text.strip():
+            identifier = "mcp:" + hashlib.sha256((operation_id + "\n" + text).encode("utf-8")).hexdigest()
+            citation = {"chunk_id": identifier, "document_id": "mcp:" + binding["connection_id"],
+                        "source": "MCP " + binding["connection_id"] + "/" + binding["tool"],
+                        "text": text}
+            result["citations"] = [citation]
+            result["answer"] = extractive_answer([citation])
+        return result
 
     async def _merge(self, job, args, inputs) -> dict:
         return {"outputs": inputs}

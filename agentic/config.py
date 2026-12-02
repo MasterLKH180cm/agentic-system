@@ -12,6 +12,7 @@ import stat
 from urllib.parse import urlparse
 
 from agentic.features import Features
+from agentic.mcp_management import MCPSettings
 
 INKLING_MODEL = "thinkingmachines/Inkling-2-Mini"
 INKLING_BASE_URL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
@@ -255,12 +256,15 @@ class Settings:
     rag_timeout_seconds: float = 180
     model_timeout_seconds: float = 90
     features: Features = field(default_factory=Features)
+    mcp: MCPSettings = field(default_factory=MCPSettings)
 
     def __post_init__(self):
         if not isinstance(self.provider, str) or self.provider not in MODEL_PROVIDERS:
             raise ValueError("Unsupported model provider")
         if not isinstance(self.features, Features):
             raise ValueError("Settings features must be validated operator permissions")
+        if not isinstance(self.mcp, MCPSettings):
+            raise ValueError("Settings MCP targets must be validated operator configuration")
         if (type(self.rag_timeout_seconds) not in (int, float)
                 or not math.isfinite(self.rag_timeout_seconds) or not 1 <= self.rag_timeout_seconds <= 360):
             raise ValueError("AGENT_RAG_TIMEOUT_SECONDS must be finite and within 1..360")
@@ -379,4 +383,5 @@ class Settings:
             rag_timeout_seconds=float(os.getenv("AGENT_RAG_TIMEOUT_SECONDS", "180")),
             model_timeout_seconds=float(os.getenv("AGENT_MODEL_TIMEOUT_SECONDS", "90")),
             features=features,
+            mcp=MCPSettings.from_env(environment=env),
         )

@@ -44,6 +44,7 @@ stay local unless explicitly configured otherwise.
 - [Deployment configuration](#deployment-configuration)
 - [Python environments with uv](#python-environments-with-uv)
 - [MCP clients](#mcp-clients)
+- [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
 - [Validation and limits](#validation-and-limits)
 
 ## 12-layer coverage
@@ -61,7 +62,7 @@ external service or production topology has been verified.
 | **L5 · Agent Runtime** | [Bounded planning, observations, typed refusal, evaluation and refinement](agentic/runtime.py); committed observations survive recovery | Calibrated source admission bypasses only query-term overlap; final citation, number and source-support checks remain heuristic |
 | **L6 · Parallel Execution** | [Dependency-aware workers](agentic/worker.py), bounded concurrency and tenant queue admission | Loop substeps execute sequentially; no external task queue, priority scheduler, or autoscaler |
 | **L7 · Model Gateway** | [Purpose routes, transient fallback, reservations, usage reconciliation, full JSON prompt/output caps](agentic/model.py) | Gateway budgets cover agent planning/synthesis; RAGs and other external costs are separate |
-| **L8 · Tool & Integration** | [Typed tool registry](agentic/tools.py), fixed RAG endpoint, [stdio MCP](agentic/mcp_server.py) | Adaptive loops use read-only tools; arbitrary-code sandbox is explicitly unavailable |
+| **L8 · Tool & Integration** | [Typed tool registry](agentic/tools.py), fixed RAG endpoint, [inbound stdio MCP](agentic/mcp_server.py), [managed outbound MCP](docs/MCP_MANAGEMENT.md) | Adaptive loops use read-only tools; external targets and idempotency contracts are operator-approved; arbitrary-code sandbox is unavailable |
 | **L9 · Knowledge & Memory** | [Tenant/namespace memory](agentic/memory.py), CRUD, TTL and provenance; typed RAG decisions, refused-source quarantine and exact structured zero | Memory search is lexical; vector indexes and calibrated model quality belong to RAGs |
 | **L10 · Persistence** | Default PostgreSQL; explicit SQLite development; [PostgreSQL adapter](agentic/postgres.py); [local/S3 artifacts](agentic/storage_adapters.py); optional Redis limits | PostgreSQL pools connections and serializes per run with a shared legacy-lock bridge; synthetic measurements do not establish production capacity or high availability |
 | **L11 · Governance** | Versioned tool/namespace/budget policies, disjoint approvers, provider-secret validation, redacted event metadata | Events are append-only application records, not a tamper-evident audit system |
@@ -161,8 +162,12 @@ running Agent API. It checks capabilities at startup and on calls.
 | `get_workflow_status(workflow_id)` | `GET /workflows/{id}` | Read workflow state, results and citations |
 | `get_workflow_events(workflow_id)` | `GET /workflows/{id}/events` | Read durable event records |
 
-MCP grants no approval capability and exposes no HTTP/SSE MCP transport or
-generic external MCP client hub. Configure clients in [MCP clients](#mcp-clients).
+The inbound bridge grants no approval capability and exposes no HTTP/SSE MCP
+server transport. Configure external clients in [MCP clients](#mcp-clients).
+For the other direction, Agentic's [managed MCP client](#manage-mcp-connections-and-permissions)
+connects to operator-approved stdio or Streamable HTTP targets. Its dashboard
+and REST API manage tenant connections, discovered catalogs and tool grants;
+no browser request installs a command, arbitrary endpoint or Python handler.
 
 Agentic executes **validated JSON plan → durable DAG → typed worker tools**.
 Its text-model adapter rejects native `tool_calls` and `function_call` responses.
@@ -176,6 +181,7 @@ The companion RAG native agent has its own function-calling loop.
 | `data.merge` | Combine dependency results while retaining refused-source quarantine |
 | `memory.search` | Tenant/namespace lexical recall, at most 10 results |
 | `artifact.publish` | Save bounded content-addressed JSON locally or in S3; require an independent approver |
+| `mcp.call` | Execute a tenant-authorized external tool through a fixed MCP target; validate its discovered schema, exact revision and current grants; effects require independent approval |
 
 `agent.run` and `workflow.plan` are **two internal runtime steps**, unavailable
 for direct user submission. Parameters are validated at submission, planning
@@ -192,8 +198,8 @@ shows an executable workflow.
 | Workers and recovery | Default concurrency 4, maximum 16; renewable leases, fencing, bounded retries, absolute deadlines and cancellation; at-least-once tool execution requires idempotent effects |
 | Persistence | Default PostgreSQL deployment; explicit SQLite development; immutable definitions and durable run snapshots; separate Agent/RAG databases and application roles |
 | Memory and artifacts | Lexical namespace memory with TTL/provenance; content ≤16,000 characters; approved JSON artifacts ≤100,000 bytes in local/S3 storage |
-| Identity and policy | Tenant bearer keys or validated JWT/JWKS; reader/requester/approver roles; disjoint requester/approver identities; 18 feature permissions intersected with run policy |
-| Interfaces | REST, web UI, durable SSE with reconnect IDs, signed inbound webhooks and stdio MCP; SSE carries workflow events, not LLM tokens |
+| Identity and policy | Tenant bearer keys or validated JWT/JWKS; reader/requester/approver and separate MCP administrator roles; disjoint requester/approver identities; 19 feature permissions intersected with run policy |
+| Interfaces | REST, web UI with MCP connection/grant management, durable SSE, signed inbound webhooks and inbound stdio MCP; outbound MCP uses approved stdio/Streamable HTTP targets; SSE carries workflow events, not LLM tokens |
 | Observability | Durable events/usage and optional OpenTelemetry SDK OTLP/HTTP traces and metrics; attributes omit raw model/source content |
 | Optional services | Redis rate limiting, S3 artifacts, telemetry and model/research services require their extras/configuration; Redis is not the work queue |
 
@@ -796,7 +802,9 @@ capacity. See [the v0.5 acceptance spec](docs/SPEC_V05.md) for the invariants.
 
 ## Feature configuration
 
-The [v0.4 specification](docs/SPEC_V04.md) defines eighteen permissions.
+The [v0.4 specification](docs/SPEC_V04.md) defines the original eighteen
+permissions; [managed MCP](docs/MCP_MANAGEMENT_SPEC.md) adds `mcp_client` for
+nineteen current permissions.
 `AGENT_FEATURES_FILE` loads a UTF-8 JSON boolean map and
 `AGENT_FEATURES_JSON` overrides individual file entries. Unspecified permissions
 remain `true`; provider/backend/dependency requirements still apply. Unknown
@@ -807,6 +815,7 @@ names, non-booleans, malformed JSON and unreadable selected files fail startup.
 | --- | --- |
 | `dag`, `agent_loop` | Validated workflows and bounded adaptive execution |
 | `ui`, `api_docs`, `sse`, `webhooks`, `mcp` | Optional user/protocol interfaces |
+| `mcp_client` | Managed outbound MCP connections and calls; requires approved targets, discovery and explicit tenant tool grants |
 | `registry`, `memory`, `artifacts`, `approvals` | Definition registry, memory access, artifacts and explicit approvals |
 | `rag_search`, `synthesis`, `math`, `merge` | Corresponding typed tools |
 | `model_generation`, `model_fallback` | Configured online calls and additional applicable fallback routes |
@@ -1310,6 +1319,89 @@ The bridge exposes `start_research_workflow`, `get_workflow_status`, and
 `get_workflow_events`. API and worker must already be running. The submission
 tool accepts a goal; advanced registry, memory, and loop configuration uses the
 REST API. MCP exposes no approval tool.
+
+## Manage MCP connections and permissions
+
+Agentic owns external MCP connection management and execution. RAGs keeps the
+knowledge/indexing responsibility and can be registered as one approved MCP
+source. The [complete management guide](docs/MCP_MANAGEMENT.md) includes target
+configuration, permissions, UI steps, JSON imports and runnable workflow shapes.
+
+There are two configuration layers:
+
+| Layer | Owner | What it controls |
+| --- | --- | --- |
+| `AGENT_MCP_TARGETS_JSON` | Deployment operator | Fixed stdio executable/arguments or Streamable HTTP endpoint, credential references, permitted tenants and exact per-tool read-only/idempotency ceilings |
+| Database connection registry | Tenant MCP administrator | Target selection, enabled state, identity allowlists, discovered catalog and per-tool grants |
+
+Install the `mcp` extra in the API and worker environments. Provision a distinct
+administrator through `AGENT_MCP_ADMIN_KEYS_JSON` or the verified `mcp_admin`
+identity role. This role grants `mcp:read` and `mcp:manage`; it does not implicitly
+grant workflow submission or approval. Requesters have `mcp:use` but cannot
+create connections or expand their own permissions. The `mcp_client` feature
+is independent of the inbound bridge's `mcp` feature.
+
+In the dashboard, enter an administrator credential, open **MCP connections &
+permissions**, then load connections, choose **New connection**, select an
+approved service and save. **Test connection & discover tools** initializes
+the protocol and lists schemas without executing tools. Review the catalog,
+enable the intended tools, set their allowed identity subjects and save.
+Empty connection or tool allowlists deny everyone; both lists must admit the
+caller. The wildcard `*` stays within the authenticated tenant and still
+requires `mcp:use`.
+
+The UI displays read-only/idempotency ceilings from the operator's trusted
+configuration. Remote MCP annotations cannot grant authority. Non-idempotent
+tools cannot be enabled; effectful tools always require independent approval.
+The adaptive loop accepts only read-only calls without an approval requirement.
+
+Use the tool in an ordinary workflow, with a requester credential:
+
+```json
+{
+  "goal": "Retrieve the session policy",
+  "steps": [
+    {
+      "id": "knowledge",
+      "tool": "mcp.call",
+      "args": {
+        "connection_id": "company-knowledge",
+        "tool": "search_knowledge",
+        "arguments": {
+          "question": "What is the session timeout?",
+          "mode": "hybrid",
+          "top_k": 5,
+          "generate": false
+        }
+      }
+    }
+  ]
+}
+```
+
+The connection must already be discovered and explicitly granted to that
+requester. The API snapshots its revision and target contract; the worker
+validates them and the live tool schema before dispatch. Results retain their
+external-source boundary and cannot masquerade as calibrated RAG evidence.
+
+**Hot reload applies to database configuration:** connection edits, tool grants,
+disable/delete and catalog refresh need no API or worker restart. Every call
+checks the current revision, so an old queued or resumed call fails closed after
+a change. Discovery clears all grants for review; changing a target also clears
+the catalog. An already dispatched external effect cannot be undone, and a
+revoked/stale result is rejected after the response. Static target definitions,
+credentials, roles and feature flags require coordinated API/worker restart.
+If a credential changes the upstream identity/scope or the service contract,
+also increment the target's `config_version` (or use a new target ID) to
+invalidate previously approved work; secret values are not fingerprinted.
+
+The same registry is available under `/mcp/connections`, `/mcp/capabilities`,
+`/mcp/import`, `/mcp/export` and `/mcp/events`. Writes compare
+`expected_revision`; stale edits return `409`. Imports are atomic, retain omitted
+connections and never overwrite UI changes on application startup. Exports
+include definitions/revisions, with no endpoint credentials. See the
+[API examples and reload matrix](docs/MCP_MANAGEMENT.md) and
+[acceptance specification](docs/MCP_MANAGEMENT_SPEC.md).
 
 ## Validation and limits
 

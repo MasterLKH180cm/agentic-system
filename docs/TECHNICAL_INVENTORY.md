@@ -113,9 +113,32 @@ API 與 worker 仍需獨立運行。可用工具數量會依能力／feature per
 | `get_workflow_status(workflow_id)` | `GET /workflows/{id}` | 只讀 workflow、結果與 citations |
 | `get_workflow_events(workflow_id)` | `GET /workflows/{id}/events` | 讀取持久化事件；不是事件訂閱工具 |
 
-Bridge 在啟動時及每次呼叫時檢查 remote capabilities。實作沒有 MCP HTTP／SSE
-transport、通用外部 MCP server discovery，或任意載入 MCP 工具的 client hub。
+Bridge 在啟動時及每次呼叫時檢查 remote capabilities。此 inbound server 仍只提供
+stdio，不提供 HTTP／SSE MCP server transport。Outbound client 另由以下管理層處理。
 來源：[mcp_server.py](../agentic/mcp_server.py)、[MCP 使用方式](../README.md#mcp-clients)。
+
+### 外部 MCP 連線管理
+
+Agentic 負責 MCP 連線、工具授權與執行；RAGs 保留知識服務分工，可作為已核准的
+stdio MCP source。Operator 以 `AGENT_MCP_TARGETS_JSON` 設定固定 endpoint／command、
+credential environment references、允許 tenants，以及逐工具的 read-only／idempotent
+契約。Tenant 管理員只能選擇已核准 target，不能從 UI／HTTP 安裝任意執行程式或 URL。
+
+| 能力 | 實作與邊界 |
+| --- | --- |
+| Transport | Stdio 與 Streamable HTTP client；短生命週期 session；遠端 HTTPS 驗證、禁止 redirect／ambient proxy；HTTP 僅限 development/test literal loopback |
+| Management API／UI | 連線新增、編輯、停用、刪除、測試與 discovery、工具權限、原子 config import／export、metadata audit |
+| 權限 | `mcp:read`、`mcp:manage`、`mcp:use`；明確 `mcp_admin` 角色，不自帶 requester／approver 權限；connection 與 tool subject allowlists 取交集 |
+| 預設 | 新連線及工具 grant 預設停用；空 subject list 拒絕全部；`*` 仍限同 tenant 且具有 `mcp:use` |
+| Tool policy | read-only／idempotency 由 operator attestation 決定；MCP annotations 不授權；非冪等工具不可啟用；effectful tool 強制獨立 approval |
+| Hot reload | DB connection／grant／catalog 更新即用新 revision；API／worker 每次呼叫重查；舊 queued／resumed call 拒絕；已送出效果無法撤回，舊 response 不採納 |
+| Restart | Target endpoint／executable、credential environment、角色與 feature bootstrap 設定需 API／worker 一起重啟；upstream identity／scope／service contract 改變須增加 target `config_version` 或換 ID |
+| Revision | 寫入以 `expected_revision` 做交易內比較；衝突回 409；刪除留下 tombstone；discovery 清空 grants，換 target 同時清空 catalog |
+| Config | `/mcp/import` 原子套用指定 entries，未列出者保留；`/mcp/export` 不含 credentials／target executable config；不以啟動匯入覆蓋 UI |
+| 上限 | 32 targets、32 active tenant connections、64 discovered tools／8 pages、每 run 32 authorized bindings；schema 8 KiB、arguments 16 KiB、result 64 KiB；操作 timeout 0.1–60 秒 |
+
+來源：[管理核心](../agentic/mcp_management.py)、[API](../agentic/mcp_api.py)、
+[持久層](../agentic/store.py)、[完整使用指南](MCP_MANAGEMENT.md)、[規格](MCP_MANAGEMENT_SPEC.md)。
 
 ### 模型規劃與工具執行
 
@@ -133,11 +156,13 @@ RAGs 的 native Agent 另有 OpenAI-compatible function calling，規格見
 | `data.merge` | 合併依賴結果 | 保留 evidence／refusal 語意，不能藉合併把拒絕來源重新認定為可信 |
 | `memory.search` | tenant／namespace 內的 lexical recall | 受 namespace 與 feature policy 限制；不是向量 memory |
 | `artifact.publish` | 將依賴結果保存為 content-addressed JSON artifact | 必須取得獨立 approver 核准；寫入指定 local／S3 store，不等於公開發文或外部傳訊 |
+| `mcp.call` | 以 connection ID、remote tool 與 JSON arguments 呼叫已授權外部工具 | 保存並重驗 revision／target fingerprint／JSON schema／subject grants；effect 強制 approval；remote data 不可偽裝可信 RAG outcome |
 
 另有 **2 個內部步驟**：`agent.run`、`workflow.plan`。HTTP 使用者不能直接提交，
 workflow definitions 不能巢狀插入；它們也不出現在公開 tool listing。
 所有工具參數在 submission、planning 與 execution 再驗證，未知欄位被拒絕。
-註冊 handler 是受信任程式碼的行為，不能透過 registry metadata 安裝程式。
+註冊 Python handler 是受信任程式碼的行為，不能透過 registry metadata 安裝程式。
+外部 MCP 工具使用固定 `mcp.call` dispatcher，不把 remote schema 當作新 Python code。
 來源：[tools.py](../agentic/tools.py)、[schemas.py](../agentic/schemas.py)、
 [planner.py](../agentic/planner.py)。
 
@@ -184,7 +209,7 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 | --- | --- |
 | API keys | bearer credential 映射 tenant；requester 與 approver 使用互斥 credential；production key 長度至少 24 characters |
 | JWT／JWKS | 驗證簽章、issuer、audience、`exp`、`iat`、`sub`；tenant 必須已配置；支援明確 allowlist 中的 RS256／384／512、ES256／384，預設 RS256 |
-| Roles | `reader`、`requester`、`approver`；同一 principal 不可同時持有 requester／approver；scope 只會縮小角色權限 |
+| Roles | `reader`、`requester`、`approver`、`mcp_admin`；同一 principal 不可同時持有 requester／approver；scope 只會縮小角色權限；MCP admin 不自帶 workflow 權限 |
 | Namespace | identity attributes、policy 與 run snapshot 限制 memory namespaces；使用者不能藉 payload 改 tenant 或 provider endpoint |
 | Approval | `approved` 與 step approval requirement 只接受實際 boolean；API／store 雙重驗證，核准者 subject 與 requester 分離 |
 | Rate limit | 預設每分鐘 600 requests；SQLite atomic fixed window，或選用 Redis；多程序使用共同 limiter store |
@@ -201,10 +226,10 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 
 | 介面／能力 | 目前行為 |
 | --- | --- |
-| REST／API docs | 提交、檢視、取消、審批 workflows；definitions registry、memory、usage、artifacts 與 capabilities；OpenAPI docs 可由 operator 停用 |
-| Web UI | 工作流提交／狀態／事件／審批介面；輸入既有 credential；頁面記住未確認提交的 idempotency 身分以便安全重試；reload 會清除該狀態 |
+| REST／API docs | 提交、檢視、取消、審批 workflows；definitions registry、memory、usage、artifacts、MCP connection registry 與 capabilities；OpenAPI docs 可由 operator 停用 |
+| Web UI | 工作流提交／狀態／事件／審批及 MCP 連線／工具 grant 管理、config import／export；credentials 與 tenant data 只留頁面記憶體；切換身分清除資料並拒收舊回應 |
 | SSE | 持久化 workflow event IDs；支援 `Last-Event-ID` 或 `after` reconnect；連線最多 60 秒，重新驗證 credential；不提供 LLM token streaming |
-| MCP | 上節所列 3 個 stdio bridge tools；依 feature permissions 決定是否出現提交工具 |
+| MCP | Inbound 3 個 stdio bridge tools；outbound stdio／Streamable HTTP 限核准 targets／tenant grants；兩方向使用獨立 feature permissions |
 | Webhooks | 已配置 tenant 的簽章提交入口；非通用 outbound notification system |
 | OTLP | 選用 OpenTelemetry SDK 的 HTTP traces／metrics exporter；需 telemetry extra、endpoint 與 `AGENT_TELEMETRY_ENABLED=1` |
 | Telemetry data | allowlisted attributes；run／step ID 留在 traces，不放進 metrics 高基數 labels；記錄 operations、duration 與狀態 |
@@ -213,8 +238,8 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 來源：[interfaces.py](../agentic/interfaces.py)、[api.py](../agentic/api.py)、
 [UI](../agentic/static/index.html)、[telemetry.py](../agentic/telemetry.py)。
 
-共有 **18 個 feature permissions**：`dag`、`agent_loop`、`ui`、`api_docs`、`sse`、
-`webhooks`、`mcp`、`registry`、`memory`、`artifacts`、`approvals`、`rag_search`、
+共有 **19 個 feature permissions**：`dag`、`agent_loop`、`ui`、`api_docs`、`sse`、
+`webhooks`、`mcp`、`mcp_client`、`registry`、`memory`、`artifacts`、`approvals`、`rag_search`、
 `synthesis`、`math`、`merge`、`model_generation`、`model_fallback`、`telemetry`。
 宣告預設為 true，profile 可以關閉；permission enabled 仍需安裝依賴、配置 provider
 與通過授權。關閉 approvals 不會授權 artifact effect；telemetry permission 為 true
@@ -283,7 +308,7 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 
 Qwen 測量詳見 [完整結果與來源](QWEN_RESULTS_20261123.md)。Inkling 部署配方與
 readiness 檢查不能替代實際推論證據。專案目前也未宣稱通用任意程式 sandbox、
-外部 MCP client hub、向量 memory、LLM token streaming、external task queue、
+任意 URL／程式碼的 MCP client hub、互動式 MCP OAuth consent、向量 memory、LLM token streaming、external task queue、
 priority scheduler、autoscaler、exactly-once 外部效果、可證明語意真實的 evaluator，
 或 production throughput／HA／SLA。
 

@@ -10,12 +10,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 NAME_PATTERN = r"^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
 ToolName = Literal[
     "rag.search", "model.summarize", "math.calculate", "data.merge",
-    "artifact.publish", "memory.search", "agent.run", "workflow.plan",
+    "artifact.publish", "memory.search", "mcp.call", "agent.run", "workflow.plan",
 ]
 READ_ONLY_TOOLS = {
     "rag.search", "model.summarize", "math.calculate", "data.merge", "memory.search",
 }
-ALL_TOOLS = READ_ONLY_TOOLS | {"artifact.publish", "agent.run"}
+# A managed MCP tool's read/effect contract belongs to its approved binding,
+# never to an upstream annotation or to the dispatcher's generic tool name.
+CONDITIONAL_TOOLS = {"mcp.call"}
+EXECUTABLE_TOOLS = READ_ONLY_TOOLS | CONDITIONAL_TOOLS | {"artifact.publish"}
+ALL_TOOLS = EXECUTABLE_TOOLS | {"agent.run"}
 
 
 class StrictModel(BaseModel):
@@ -78,6 +82,22 @@ class MemorySearchArgs(StrictModel):
     limit: int = Field(default=5, ge=1, le=10)
 
 
+class MCPCallArgs(StrictModel):
+    connection_id: str = Field(pattern=NAME_PATTERN)
+    tool: str = Field(min_length=1, max_length=128)
+    arguments: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def bounded_arguments(self):
+        try:
+            encoded = json.dumps(self.arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+            raise ValueError("MCP arguments require finite UTF-8 JSON") from exc
+        if len(encoded) > 8000:
+            raise ValueError("MCP arguments exceed 8000 UTF-8 bytes")
+        return self
+
+
 class EmptyArgs(StrictModel):
     pass
 
@@ -89,6 +109,7 @@ ARGUMENT_MODELS = {
     "data.merge": EmptyArgs,
     "artifact.publish": EmptyArgs,
     "memory.search": MemorySearchArgs,
+    "mcp.call": MCPCallArgs,
     "agent.run": EmptyArgs,
     "workflow.plan": EmptyArgs,
 }
@@ -185,7 +206,7 @@ class AgentDefinition(StrictModel):
     version: int = Field(ge=1)
     instructions: str = Field(default="", max_length=4000)
     allowed_tools: list[ToolName] = Field(
-        default_factory=lambda: sorted(READ_ONLY_TOOLS), min_length=1, max_length=7
+        default_factory=lambda: sorted(READ_ONLY_TOOLS | CONDITIONAL_TOOLS), min_length=1, max_length=7
     )
     evaluator: Literal["evidence", "arithmetic"] = "evidence"
     memory_namespace: str = Field(default="default", pattern=NAME_PATTERN)
@@ -193,7 +214,7 @@ class AgentDefinition(StrictModel):
 
     @model_validator(mode="after")
     def read_only(self) -> "AgentDefinition":
-        if not set(self.allowed_tools) <= READ_ONLY_TOOLS:
+        if not set(self.allowed_tools) <= READ_ONLY_TOOLS | CONDITIONAL_TOOLS:
             raise ValueError("Adaptive agents may only use registered read-only tools")
         return self
 

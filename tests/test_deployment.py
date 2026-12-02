@@ -47,8 +47,11 @@ def test_generated_credentials_are_private_distinct_and_tenant_aligned(tmp_path,
     if module.FULL_STACK:
         assert json.loads(env["AGENT_KEYS_JSON"]) == {clients["AGENT_API_KEY"]: "local"}
         assert json.loads(env["AGENT_APPROVER_KEYS_JSON"]) == {clients["AGENT_APPROVER_API_KEY"]: "local"}
+        assert json.loads(env["AGENT_MCP_ADMIN_KEYS_JSON"]) == {clients["AGENT_MCP_ADMIN_API_KEY"]: "local"}
+        assert json.loads(env["AGENT_MCP_TARGETS_JSON"]) == {}
         assert json.loads(env["AGENT_RAG_KEYS_JSON"]) == {"local": clients["RAGS_API_KEY"]}
-        secrets += [env["AGENT_DB_PASSWORD"], clients["AGENT_API_KEY"], clients["AGENT_APPROVER_API_KEY"]]
+        secrets += [env["AGENT_DB_PASSWORD"], clients["AGENT_API_KEY"], clients["AGENT_APPROVER_API_KEY"],
+                    clients["AGENT_MCP_ADMIN_API_KEY"]]
     assert len(set(secrets)) == len(secrets) and all(len(secret) >= 40 for secret in secrets)
     for path in (tmp_path / "data/config").glob("*.json"):
         assert json.loads(path.read_text()) == {}

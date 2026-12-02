@@ -11,12 +11,13 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Iterator
 import uuid
 
-from agentic.schemas import WorkflowIn
+from agentic.schemas import NAME_PATTERN, WorkflowIn
 from agentic.admission import safe_metadata
 
 
@@ -30,6 +31,10 @@ class QueueFull(ValueError):
 
 class LeaseLost(RuntimeError):
     pass
+
+
+class MCPRevisionConflict(ValueError):
+    """A configuration was changed or deleted since the caller last read it."""
 
 
 def deadline_result() -> dict:
@@ -91,6 +96,18 @@ CREATE TABLE IF NOT EXISTS artifact_refs (
  namespace TEXT NOT NULL, created_at TEXT NOT NULL,
  PRIMARY KEY(tenant,artifact_id,run_id), FOREIGN KEY(run_id) REFERENCES runs(id)
 );
+CREATE TABLE IF NOT EXISTS mcp_connections (
+ tenant TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
+ definition TEXT NOT NULL, catalog TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(tenant,id)
+);
+CREATE TABLE IF NOT EXISTS mcp_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, tenant TEXT NOT NULL,
+ connection_id TEXT NOT NULL, revision INTEGER NOT NULL,
+ actor TEXT NOT NULL, action TEXT NOT NULL, timestamp TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mcp_events_tenant ON mcp_events(tenant,id);
 """
 
 
@@ -414,10 +431,21 @@ class Store:
             ).fetchall()
             return {r["id"]: json.loads(r["result"]) for r in rows if r["result"]}
 
+    @staticmethod
+    def _execution_json(value: dict, limit: int, message: str) -> tuple[str, int]:
+        if not isinstance(value, dict):
+            raise ValueError(message)
+        try:
+            serialized = json.dumps(value, ensure_ascii=False, allow_nan=False)
+            size = len(serialized.encode("utf-8"))
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError(message) from None
+        if size > limit:
+            raise ValueError(message)
+        return serialized, size
+
     def complete(self, job: dict, result: dict) -> bool:
-        serialized = json.dumps(result)
-        if len(serialized) > 100_000:
-            raise ValueError("Tool output exceeds 100KB")
+        serialized, result_bytes = self._execution_json(result, 100_000, "Tool output exceeds 100KB")
         outcome = result.get("outcome", "success")
         unsuccessful = outcome in {"insufficient_evidence", "budget_exhausted", "deadline", "policy_denied"}
         with self._run_connection(job["run_id"], tenant=job["tenant"]) as conn:
@@ -439,7 +467,7 @@ class Store:
                 return False  # stale worker or cancelled run; fenced out
             self.event(conn, job["tenant"], job["run_id"], job["id"],
                        "failed" if unsuccessful else "completed", {
-                           "result_bytes": len(serialized), "outcome": outcome,
+                           "result_bytes": result_bytes, "outcome": outcome,
                            **safe_metadata(result, job.get("specification", {}).get("rag_admission_profile_ids", [])),
                        })
             self.refresh(conn, job["run_id"])
@@ -566,9 +594,7 @@ class Store:
             return True
 
     def checkpoint(self, job: dict, state: dict, *, event: str | None = None, details: dict | None = None) -> bool:
-        serialized = json.dumps(state)
-        if len(serialized) > 350000:
-            raise ValueError("Runtime checkpoint exceeds limit")
+        serialized, _ = self._execution_json(state, 350000, "Runtime checkpoint exceeds limit")
         with self._run_connection(job["run_id"], tenant=job["tenant"]) as conn:
             conn.execute("BEGIN IMMEDIATE")
             if not self._owns(conn, job):
@@ -642,6 +668,127 @@ class Store:
                 "SELECT definition FROM definitions WHERE tenant=? AND kind=? "
                 "ORDER BY name,version DESC LIMIT 300", (tenant, kind),
             )]
+
+    @staticmethod
+    def _mcp_row(row) -> dict | None:
+        if row is None:
+            return None
+        return {"id": row["id"], "revision": row["revision"],
+                "definition": json.loads(row["definition"]), "catalog": json.loads(row["catalog"]),
+                "deleted": bool(row["deleted"]), "created_at": row["created_at"],
+                "updated_at": row["updated_at"]}
+
+    @staticmethod
+    def _mcp_json(value: dict) -> str:
+        if not isinstance(value, dict):
+            raise ValueError("MCP configuration requires a JSON object")
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if len(encoded.encode("utf-8")) > 262_144:
+                raise ValueError("MCP configuration exceeds its size limit")
+        except (TypeError, UnicodeError, RecursionError) as exc:
+            raise ValueError("MCP configuration must be bounded JSON") from exc
+        return encoded
+
+    @staticmethod
+    def _mcp_identity(connection_id: str, expected_revision: int, actor: str) -> None:
+        if not isinstance(connection_id, str) or re.fullmatch(NAME_PATTERN, connection_id) is None:
+            raise ValueError("Invalid MCP connection identifier")
+        if type(expected_revision) is not int or not 0 <= expected_revision < 2**31 - 1:
+            raise ValueError("Invalid MCP expected revision")
+        if not isinstance(actor, str) or not actor or len(actor) > 512:
+            raise ValueError("Invalid MCP configuration actor")
+
+    def mcp_list(self, tenant: str) -> list[dict]:
+        """Read committed configuration for this process; no process-local cache."""
+        with self.connect(read_only=True) as conn:
+            return [self._mcp_row(row) for row in conn.execute(
+                "SELECT * FROM mcp_connections WHERE tenant=? AND deleted=0 ORDER BY id", (tenant,),
+            )]
+
+    def mcp_get(self, tenant: str, connection_id: str) -> dict | None:
+        # Tombstones remain visible to the runtime so it can distinguish a
+        # revoked connection from a new record with the same name.
+        with self.connect(read_only=True) as conn:
+            return self._mcp_row(conn.execute(
+                "SELECT * FROM mcp_connections WHERE tenant=? AND id=?", (tenant, connection_id),
+            ).fetchone())
+
+    def _mcp_put(self, conn, tenant: str, connection_id: str, definition: dict, catalog: dict,
+                 expected_revision: int, actor: str, action: str) -> dict:
+        self._mcp_identity(connection_id, expected_revision, actor)
+        if action not in {"create", "update", "discover", "import"}:
+            raise ValueError("Invalid MCP configuration action")
+        definition_json, catalog_json = self._mcp_json(definition), self._mcp_json(catalog)
+        row = conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
+                           (tenant, connection_id)).fetchone()
+        if row is None:
+            if expected_revision != 0:
+                raise MCPRevisionConflict("MCP connection revision changed; reload before saving")
+            count = conn.execute("SELECT COUNT(*) FROM mcp_connections WHERE tenant=? AND deleted=0", (tenant,)).fetchone()[0]
+            if count >= 32:
+                raise ValueError("MCP connection limit reached")
+            revision, created = 1, stamp()
+            conn.execute(
+                "INSERT INTO mcp_connections(tenant,id,revision,definition,catalog,deleted,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,0,?,?)", (tenant, connection_id, revision, definition_json, catalog_json, created, created),
+            )
+        else:
+            if row["deleted"] or expected_revision != row["revision"]:
+                raise MCPRevisionConflict("MCP connection revision changed or was deleted; reload before saving")
+            revision, created = row["revision"] + 1, row["created_at"]
+            conn.execute(
+                "UPDATE mcp_connections SET revision=?,definition=?,catalog=?,updated_at=? "
+                "WHERE tenant=? AND id=? AND revision=? AND deleted=0",
+                (revision, definition_json, catalog_json, stamp(), tenant, connection_id, expected_revision),
+            )
+        conn.execute("INSERT INTO mcp_events(tenant,connection_id,revision,actor,action,timestamp) VALUES(?,?,?,?,?,?)",
+                     (tenant, connection_id, revision, actor, action, stamp()))
+        return self._mcp_row(conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
+                                          (tenant, connection_id)).fetchone())
+
+    def mcp_put(self, tenant: str, connection_id: str, definition: dict, catalog: dict,
+                expected_revision: int, actor: str, action: str = "update") -> dict:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return self._mcp_put(conn, tenant, connection_id, definition, catalog, expected_revision, actor, action)
+
+    def mcp_import(self, tenant: str, entries: list[dict], actor: str) -> list[dict]:
+        """Merge only named records, with all revisions checked in one transaction."""
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 32:
+            raise ValueError("MCP import requires 1..32 connections")
+        identifiers = [entry.get("id") for entry in entries if isinstance(entry, dict)]
+        if len(identifiers) != len(entries) or any(not isinstance(value, str) for value in identifiers):
+            raise ValueError("Invalid MCP import entries")
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("MCP import connection identifiers must be unique")
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return [self._mcp_put(conn, tenant, entry["id"], entry["definition"], entry["catalog"],
+                                  entry["expected_revision"], actor, "import") for entry in entries]
+
+    def mcp_delete(self, tenant: str, connection_id: str, expected_revision: int, actor: str) -> dict:
+        self._mcp_identity(connection_id, expected_revision, actor)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
+                               (tenant, connection_id)).fetchone()
+            if row is None or row["deleted"] or row["revision"] != expected_revision:
+                raise MCPRevisionConflict("MCP connection revision changed or was deleted; reload before deleting")
+            revision = row["revision"] + 1
+            conn.execute("UPDATE mcp_connections SET revision=?,deleted=1,updated_at=? WHERE tenant=? AND id=?",
+                         (revision, stamp(), tenant, connection_id))
+            conn.execute("INSERT INTO mcp_events(tenant,connection_id,revision,actor,action,timestamp) VALUES(?,?,?,?,?,?)",
+                         (tenant, connection_id, revision, actor, "delete", stamp()))
+            return {"id": connection_id, "revision": revision, "deleted": True}
+
+    def mcp_events(self, tenant: str, after: int = 0, limit: int = 100) -> list[dict]:
+        if type(after) is not int or not 0 <= after <= 2**63 - 1 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid MCP event pagination")
+        with self.connect(read_only=True) as conn:
+            return [{name: row[name] for name in ("id", "connection_id", "revision", "actor", "action", "timestamp")}
+                    for row in conn.execute("SELECT * FROM mcp_events WHERE tenant=? AND id>? ORDER BY id LIMIT ?",
+                                            (tenant, after, limit))]
 
     def put_memory(self, tenant: str, namespace: str, record_id: str, record) -> dict:
         now = stamp()

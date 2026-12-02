@@ -2,11 +2,47 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agentic System</title><style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101620;color:#e6edf5}body{max-width:1000px;margin:0 auto;padding:32px 20px}h1{font-size:2rem;margin-bottom:8px}.muted{color:#9bacc2}section{border:1px solid #35465b;border-radius:12px;padding:22px;margin:20px 0;background:#172130}label{display:block;margin:15px 0 7px}input,textarea,select,button{font:inherit;box-sizing:border-box;border:1px solid #50627b;border-radius:7px;padding:10px;background:#101620;color:inherit}input,textarea{width:100%}textarea{min-height:90px}button{cursor:pointer;background:#245fc2;margin:12px 8px 0 0}button:disabled{opacity:.5;cursor:wait}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.87rem;max-height:520px;overflow:auto}.row{display:flex;gap:12px;flex-wrap:wrap}a{color:#93bbff}#notice{min-height:24px;color:#ffce78}
+.mcp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}.mcp-grid select,#mcp-selection{width:100%}fieldset{min-width:0;margin:16px 0;padding:16px;border:1px solid #35465b;border-radius:8px}legend{padding:0 8px;font-weight:650}input[type=checkbox]{width:auto;margin-right:8px}.check{display:flex;align-items:flex-start;gap:4px}.check input{margin-top:5px;flex-shrink:0}.mcp-tool{padding:14px 0;border-top:1px solid #35465b}.mcp-tool h4{margin:0 0 7px;overflow-wrap:anywhere}.mcp-tool p{margin:7px 0;overflow-wrap:anywhere}.mcp-badge{display:inline-block;margin:0 6px 5px 0;padding:3px 8px;border:1px solid #50627b;border-radius:12px;font-size:.8rem}.mcp-tool details{margin:10px 0}.mcp-tool summary{cursor:pointer;color:#b7d1ff}.mcp-help{font-size:.9rem;line-height:1.55}.mcp-notice{color:#ffce78;white-space:pre-wrap;overflow-wrap:anywhere;min-height:24px}button.secondary{background:#26384f}button.danger{background:#763642}#mcp-identity{overflow-wrap:anywhere}#mcp-revision{font-weight:650}#mcp-editor[hidden],#mcp-config[hidden],#mcp-management[hidden]{display:none}@media(max-width:650px){body{padding:20px 12px}section{padding:16px}.mcp-grid{grid-template-columns:1fr}.row button{margin-right:0}}
 </style></head><body>
 <h1>Agentic System</h1><p class="muted">Submit a bounded workflow, follow its execution, and inspect its evidence.</p>
 <section><h2>Connection</h2><label for="token">API credential</label><input id="token" type="password" autocomplete="off" placeholder="Requester or approver token"><p class="muted">The credential stays in this page's memory and is sent in an Authorization header.</p></section>
 <section><h2>New workflow</h2><label for="goal">Goal</label><textarea id="goal" placeholder="What is the session timeout?"></textarea><label for="mode">Execution</label><select id="mode"><option value="dag">Validated workflow</option><option value="agent_loop">Plan, evaluate, and refine</option></select><div><button id="submit">Submit workflow</button></div></section>
 <section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><label for="step">Approval step ID</label><input id="step" placeholder="publish"><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
+<section id="mcp-management" aria-labelledby="mcp-heading">
+<h2 id="mcp-heading">MCP connections &amp; permissions</h2>
+<p class="muted mcp-help">Connect to operator-approved MCP services, discover their tools, and grant access to specific identities. Connection management and tool execution use separate permissions.</p>
+<button id="mcp-load" class="secondary">Load MCP connections</button><p id="mcp-identity" class="muted mcp-help">Enter a credential above, then load your tenant's connections.</p>
+<p id="mcp-notice" class="mcp-notice" role="status" aria-live="polite"></p>
+<div id="mcp-content" hidden>
+<label for="mcp-selection">Saved connection</label><select id="mcp-selection"><option value="">Select a connection</option></select>
+<div class="row"><button id="mcp-new" class="secondary" disabled>New connection</button><button id="mcp-reload" class="secondary">Refresh list</button></div>
+<div id="mcp-editor" hidden>
+<p id="mcp-revision"></p>
+<fieldset id="mcp-definition" disabled><legend>Connection settings</legend>
+<div class="mcp-grid"><div><label for="mcp-id">Connection ID</label><input id="mcp-id" maxlength="64" placeholder="company-knowledge" autocomplete="off"></div><div><label for="mcp-label">Display name</label><input id="mcp-label" maxlength="120" placeholder="Company knowledge" autocomplete="off"></div></div>
+<label for="mcp-target">Approved service</label><select id="mcp-target"><option value="">Select an approved service</option></select>
+<p id="mcp-target-description" class="muted mcp-help">The operator provides endpoints, launch commands and credential references. These values cannot be changed here.</p>
+<label class="check"><input id="mcp-enabled" type="checkbox">Enable this connection for authorized workflows</label>
+<label for="mcp-subjects">Allowed identities for this connection</label><textarea id="mcp-subjects" rows="2" placeholder="One subject per line, or * for this tenant"></textarea>
+<p class="muted mcp-help">Use exact subject values from MCP capabilities, separated by commas or newlines. An empty list denies everyone. <code>*</code> permits identities with <code>mcp:use</code> in this tenant. Each tool has its own additional identity restriction.</p>
+<h3>Tool permissions</h3><p class="muted mcp-help">The operator's read-only and idempotency policies are fixed. Effects always require independent approval; tools without an idempotent contract cannot be enabled.</p>
+<div id="mcp-tools"><p class="muted">Save the connection, then test it and discover its tools.</p></div>
+<button id="mcp-save" disabled>Save connection &amp; permissions</button><button id="mcp-reset" class="secondary">Discard form changes</button>
+</fieldset>
+<fieldset id="mcp-actions" disabled><legend>Connection actions</legend>
+<p class="muted mcp-help">Discovery checks the saved service and updates tool schemas without invoking any tool. It removes all existing tool grants so you can review the new catalog before granting access again.</p>
+<label class="check"><input id="mcp-discovery-confirm" type="checkbox">I understand that discovery removes the saved tool grants.</label>
+<div class="row"><button id="mcp-discover" disabled>Test connection &amp; discover tools</button><button id="mcp-disable" class="secondary" disabled>Disable connection</button></div>
+<label for="mcp-delete-confirm">Type the connection ID to delete it</label><input id="mcp-delete-confirm" autocomplete="off" placeholder="Connection ID">
+<p class="muted mcp-help">Deletion revokes future calls and keeps an audit record. A deleted connection ID cannot be reused.</p><button id="mcp-delete" class="danger" disabled>Delete connection</button>
+</fieldset></div>
+<details id="mcp-config"><summary>Import, export &amp; change history</summary>
+<p class="muted mcp-help">Exports contain connection definitions and revision numbers, with no endpoint credentials. Imports apply atomically and require matching revisions. Connections omitted from an import stay unchanged. To create a connection in another environment, set its expected revision to 0 and tools to an empty object, then discover and review the tools before granting access.</p>
+<label for="mcp-import-json">Connection definitions (JSON)</label><textarea id="mcp-import-json" rows="8" maxlength="128000" spellcheck="false" placeholder='{"connections": []}'></textarea>
+<div class="row"><button id="mcp-import" disabled>Import definitions</button><button id="mcp-export" class="secondary">Export definitions</button><button id="mcp-history" class="secondary" disabled>Load / reload change history</button><button id="mcp-history-next" class="secondary" disabled>Load next 100 events</button></div>
+<p id="mcp-history-status" class="muted mcp-help" role="status" aria-live="polite">History not loaded.</p><pre id="mcp-audit"></pre></details>
+<h3>When changes take effect</h3><p id="mcp-reload-policy" class="muted mcp-help">Saved connections, tool permissions and discovery revisions are read by the API and worker without restarting. A changed revision invalidates queued or subsequent calls using the old revision. An already-dispatched remote effect cannot be undone; revoked or changed results are rejected. Operator targets, credentials, roles and feature flags require an API and worker restart. Changes to upstream identity or service contract also require a new target config version.</p>
+</div></section>
 <p id="notice" role="status"></p><section><h2>Result</h2><pre id="result">No workflow loaded.</pre></section><section><h2>Events</h2><pre id="events"></pre></section><p><a href="/docs">API reference</a></p>
 <script>
 (() => {
@@ -57,6 +93,7 @@
 
   function requestError(message, status = 0) {
     const error = Error(message);
+    error.status = status;
     // A timeout or server error can occur after the server committed a POST.
     error.definitive = status >= 400 && status < 500 && status !== 408;
     return error;
@@ -66,6 +103,10 @@
     const fallback = 'Request failed (HTTP ' + status + '). Check the request and try again.';
     if (typeof result?.detail === 'string' && result.detail.trim()) return result.detail.trim().slice(0, 600);
     if (result?.detail?.code === 'feature_disabled') return 'This capability is disabled by the operator.';
+    if (['mcp_transport_error', 'mcp_contract_error', 'mcp_configuration_error', 'optional_dependency_missing']
+      .includes(result?.detail?.code) && typeof result.detail.message === 'string') {
+      return result.detail.message.trim().slice(0, 600);
+    }
     if (!Array.isArray(result?.detail)) return fallback;
     const messages = result.detail.slice(0, 3).flatMap(item => {
       if (typeof item?.msg !== 'string' || !item.msg.trim()) return [];
@@ -262,5 +303,413 @@
     clearChangedSubmission();
     resetView();
   });
+
+  // MCP management has its own view ownership: changing a workflow must not
+  // discard this editor, but changing credentials must erase all tenant data.
+  const mcp = { generation: 0, capabilities: null, connections: [], current: null,
+    busy: false, dirty: false, action: null, historyAfter: 0, historySeen: 0,
+    historyMore: false, historyRange: '' };
+  const mcpId = id => byId('mcp-' + id);
+  const mcpOwns = owner => owner.generation === mcp.generation &&
+    owner.token === byId('token').value.trim();
+  const mcpCanManage = () => mcp.capabilities?.can_manage === true;
+  const mcpProfile = id => (mcp.capabilities?.profiles || []).find(profile => profile.id === id);
+  const mcpSubjects = value => [...new Set(value.split(/[,\n]/).map(item => item.trim()).filter(Boolean))];
+
+  function mcpText(tag, text, className) {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  }
+
+  function mcpMessage(text) { mcpId('notice').textContent = text; }
+
+  function mcpControls() {
+    const manage = mcpCanManage() && !mcp.busy;
+    const saved = !!mcp.current;
+    mcpId('management').setAttribute('aria-busy', String(mcp.busy));
+    mcpId('load').disabled = mcp.busy;
+    mcpId('reload').disabled = mcp.busy;
+    mcpId('selection').disabled = mcp.busy;
+    mcpId('new').disabled = !manage;
+    mcpId('definition').disabled = !manage;
+    mcpId('actions').disabled = !manage || !saved;
+    mcpId('save').disabled = !manage;
+    mcpId('discover').disabled = !manage || !saved || mcp.dirty ||
+      !mcpId('discovery-confirm').checked;
+    mcpId('disable').disabled = !manage || !saved || mcp.current.definition.enabled !== true;
+    mcpId('delete').disabled = !manage || !saved ||
+      mcpId('delete-confirm').value.trim() !== mcp.current.id;
+    mcpId('import').disabled = !manage;
+    mcpId('export').disabled = !manage;
+    mcpId('history').disabled = !manage;
+    mcpId('history-next').disabled = !manage || !mcp.historyMore;
+    mcpId('import-json').readOnly = !manage;
+    mcpId('config').hidden = !mcpCanManage();
+  }
+
+  function mcpResetHistory() {
+    mcp.historyAfter = 0;
+    mcp.historySeen = 0;
+    mcp.historyMore = false;
+    mcp.historyRange = '';
+    mcpId('audit').textContent = '';
+    mcpId('history-status').textContent = 'History not loaded.';
+  }
+
+  function mcpResetIdentity() {
+    mcp.generation += 1;
+    mcp.capabilities = null;
+    mcp.connections = [];
+    mcp.current = null;
+    mcp.action = null;
+    mcp.busy = false;
+    mcp.dirty = false;
+    mcpId('content').hidden = true;
+    mcpId('editor').hidden = true;
+    mcpId('identity').textContent = "Enter a credential above, then load your tenant's connections.";
+    for (const id of ['id', 'label', 'subjects', 'delete-confirm', 'import-json']) mcpId(id).value = '';
+    for (const id of ['selection', 'target', 'tools', 'audit']) mcpId(id).replaceChildren();
+    mcpId('enabled').checked = false;
+    mcpId('discovery-confirm').checked = false;
+    mcpResetHistory();
+    mcpMessage('');
+    mcpControls();
+  }
+
+  async function mcpAction(handler) {
+    if (mcp.busy) return;
+    const owner = { generation: mcp.generation, token: byId('token').value.trim() };
+    mcp.action = owner;
+    mcp.busy = true;
+    mcpMessage('');
+    mcpControls();
+    try {
+      await handler(owner);
+    } catch (error) {
+      if (mcpOwns(owner)) {
+        const suffix = error.status === 409 ?
+          ' The saved revision changed. Refresh the connection list and review the latest settings before saving again.' :
+          error.status === 0 ? ' If you were saving a change, refresh the list to check whether it committed before retrying.' : '';
+        mcpMessage(error.message + suffix);
+      }
+    } finally {
+      if (mcp.action === owner) {
+        mcp.busy = false;
+        mcp.action = null;
+        mcpControls();
+      }
+    }
+  }
+
+  function mcpTargets(selected) {
+    const select = mcpId('target');
+    select.replaceChildren(new Option('Select an approved service', ''));
+    for (const profile of mcp.capabilities?.profiles || []) {
+      select.add(new Option((profile.label || profile.id) + ' (' + profile.transport + ')', profile.id));
+    }
+    if (selected && !mcpProfile(selected)) {
+      const unavailable = new Option(selected + ' — no longer available', selected);
+      unavailable.disabled = true;
+      select.add(unavailable);
+    }
+    select.value = selected || '';
+    mcpTargetDescription();
+  }
+
+  function mcpTargetDescription() {
+    const profile = mcpProfile(mcpId('target').value);
+    mcpId('target-description').textContent = profile ?
+      'Operator-approved ' + profile.transport + ' service. Endpoints, launch commands and credentials are configured on the server.' :
+      'Choose an approved service. An operator must configure service targets before they appear here.';
+  }
+
+  function mcpGrantInput(container, field, label, type, value, disabled = false) {
+    const input = document.createElement(type === 'textarea' ? 'textarea' : 'input');
+    input.dataset.mcpField = field;
+    if (type === 'checkbox') {
+      input.type = type;
+      input.checked = value === true;
+    } else {
+      input.value = value;
+      input.rows = 2;
+      input.maxLength = 8000;
+    }
+    input.disabled = disabled;
+    const wrapper = document.createElement('label');
+    if (type === 'checkbox') {
+      wrapper.className = 'check';
+      wrapper.append(input, document.createTextNode(label));
+    } else wrapper.append(document.createTextNode(label), input);
+    container.append(wrapper);
+    return input;
+  }
+
+  function mcpTools(row) {
+    const container = mcpId('tools');
+    container.replaceChildren();
+    const tools = row?.catalog?.tools || [];
+    if (!tools.length) {
+      container.append(mcpText('p', 'No discovered tools. Save the connection, then test it and discover its tools.', 'muted'));
+      return;
+    }
+    const ceilings = mcpProfile(row.definition.target_id)?.tools || {};
+    for (const tool of tools) {
+      const card = document.createElement('div');
+      card.className = 'mcp-tool';
+      card.dataset.toolName = tool.name;
+      const ceiling = Object.prototype.hasOwnProperty.call(ceilings, tool.name) ? ceilings[tool.name] : null;
+      const usable = !!ceiling && ceiling.idempotent === true;
+      card.dataset.usable = String(usable);
+      card.dataset.readOnly = String(ceiling?.read_only === true);
+      const grants = row.definition.tools || {};
+      const grant = Object.prototype.hasOwnProperty.call(grants, tool.name) ? grants[tool.name] : null;
+      card.append(mcpText('h4', tool.name));
+      card.append(mcpText('p', String(tool.description || 'No description supplied.').slice(0, 4000), 'muted mcp-help'));
+      const badges = document.createElement('div');
+      for (const badge of ceiling ? [ceiling.read_only ? 'Read-only policy' : 'Effect: approval required',
+        ceiling.idempotent ? 'Idempotent contract' : 'Not eligible: non-idempotent'] : ['Not allowed by the operator']) {
+        badges.append(mcpText('span', badge, 'mcp-badge'));
+      }
+      card.append(badges);
+      mcpGrantInput(card, 'enabled', 'Allow this tool', 'checkbox', usable && grant?.enabled === true, !usable);
+      mcpGrantInput(card, 'subjects', 'Allowed identities for this tool', 'textarea',
+        (grant?.allowed_subjects || []).join('\n'), !usable);
+      mcpGrantInput(card, 'approval', 'Require approval for each workflow step', 'checkbox',
+        ceiling?.read_only !== true || grant?.require_approval !== false, !usable || ceiling?.read_only !== true);
+      const schema = document.createElement('details');
+      schema.append(mcpText('summary', 'Argument schema'), mcpText('pre', JSON.stringify(tool.input_schema || {}, null, 2)));
+      card.append(schema);
+      if (tool.output_schema) {
+        const output = document.createElement('details');
+        output.append(mcpText('summary', 'Result schema'), mcpText('pre', JSON.stringify(tool.output_schema, null, 2)));
+        card.append(output);
+      }
+      if (tool.annotations && Object.keys(tool.annotations).length) {
+        const metadata = document.createElement('details');
+        metadata.append(mcpText('summary', 'Remote annotations — informational only'),
+          mcpText('p', 'These remote hints do not grant authority or change the operator policy.', 'muted mcp-help'),
+          mcpText('pre', JSON.stringify(tool.annotations, null, 2)));
+        card.append(metadata);
+      }
+      if (usable) {
+        const example = document.createElement('details');
+        example.append(mcpText('summary', 'Workflow step template'), mcpText('pre', JSON.stringify({
+          id: 'external', tool: 'mcp.call', args: { connection_id: row.id, tool: tool.name, arguments: {} },
+        }, null, 2)));
+        card.append(example);
+      }
+      container.append(card);
+    }
+  }
+
+  function mcpRender(row) {
+    mcp.current = row;
+    mcp.dirty = false;
+    mcpId('editor').hidden = false;
+    mcpId('id').value = row?.id || '';
+    mcpId('id').readOnly = !!row;
+    mcpId('label').value = row?.definition.label || '';
+    mcpId('enabled').checked = row?.definition.enabled === true;
+    mcpId('subjects').value = (row?.definition.allowed_subjects || []).join('\n');
+    mcpId('revision').textContent = row ? 'Saved revision ' + row.revision + ' · ' +
+      (row.definition.enabled ? 'Enabled' : 'Disabled') : 'New connection · disabled until you enable it';
+    mcpId('delete-confirm').value = '';
+    mcpId('discovery-confirm').checked = false;
+    mcpTargets(row?.definition.target_id);
+    mcpTools(row);
+    mcpControls();
+  }
+
+  function mcpList(rows, selected) {
+    mcp.connections = rows.filter(row => !row.deleted);
+    const select = mcpId('selection');
+    select.replaceChildren(new Option(mcp.connections.length ? 'Select a connection' : 'No connections yet', ''));
+    for (const row of mcp.connections) {
+      select.add(new Option((row.definition.label || row.id) + ' · ' + row.id +
+        ' · revision ' + row.revision + (row.definition.enabled ? '' : ' · disabled'), row.id));
+    }
+    const row = mcp.connections.find(item => item.id === selected);
+    select.value = row?.id || '';
+    if (row) mcpRender(row);
+    else {
+      mcp.current = null;
+      mcpId('editor').hidden = true;
+    }
+    mcpControls();
+  }
+
+  async function mcpLoad(owner, selected = mcp.current?.id) {
+    const capabilities = await request(owner, '/mcp/capabilities');
+    if (!mcpOwns(owner)) return;
+    if (!capabilities || !Array.isArray(capabilities.profiles) || typeof capabilities.can_manage !== 'boolean') {
+      throw Error('The MCP capability response was incomplete.');
+    }
+    if (mcp.capabilities && (mcp.capabilities.tenant !== capabilities.tenant ||
+        mcp.capabilities.subject !== capabilities.subject)) {
+      mcpList([]);
+      mcpId('import-json').value = '';
+      mcpResetHistory();
+      selected = undefined;
+    }
+    mcp.capabilities = capabilities;
+    mcpId('identity').textContent = 'Tenant: ' + capabilities.tenant + ' · Subject: ' + capabilities.subject +
+      ' · ' + (capabilities.can_manage ? 'Connection administrator' : 'Read access') +
+      (capabilities.can_use ? ' · Can request tool execution' : ' · No tool-execution permission');
+    mcpId('content').hidden = false;
+    if (capabilities.enabled === false) {
+      mcpList([]);
+      mcpMessage('MCP client management is disabled by the operator.');
+      return;
+    }
+    const rows = await request(owner, '/mcp/connections');
+    if (!mcpOwns(owner)) return;
+    if (!Array.isArray(rows)) throw Error('The MCP connection response was incomplete.');
+    mcpList(rows, selected);
+    if (!capabilities.profiles.length) mcpMessage('No approved services are configured. Ask the operator to configure MCP targets and restart the API and worker.');
+  }
+
+  function mcpDefinition() {
+    const tools = Object.create(null);
+    // A new target has a different trust boundary. Existing discoveries and
+    // grants must never be copied into it, even before the server validates it.
+    const sameTarget = mcp.current?.definition.target_id === mcpId('target').value;
+    if (sameTarget) {
+      for (const card of mcpId('tools').querySelectorAll('[data-tool-name]')) {
+        if (card.dataset.usable !== 'true') continue;
+        const value = field => card.querySelector('[data-mcp-field="' + field + '"]');
+        tools[card.dataset.toolName] = {
+          enabled: value('enabled').checked,
+          allowed_subjects: mcpSubjects(value('subjects').value),
+          require_approval: card.dataset.readOnly !== 'true' || value('approval').checked,
+        };
+      }
+    }
+    return { label: mcpId('label').value.trim(), target_id: mcpId('target').value,
+      enabled: mcpId('enabled').checked, allowed_subjects: mcpSubjects(mcpId('subjects').value), tools };
+  }
+
+  async function mcpSaved(owner, row, message) {
+    if (!mcpOwns(owner)) return;
+    if (!row || typeof row.id !== 'string' || !Number.isInteger(row.revision)) throw Error('The saved connection response was incomplete.');
+    const rows = mcp.connections.filter(item => item.id !== row.id);
+    if (!row.deleted) rows.push(row);
+    mcpList(rows.sort((a, b) => a.id.localeCompare(b.id)), row.id);
+    mcpMessage(message);
+  }
+
+  mcpId('load').addEventListener('click', () => mcpAction(owner => mcpLoad(owner)));
+  mcpId('reload').addEventListener('click', () => mcpAction(owner => mcpLoad(owner)));
+  mcpId('selection').addEventListener('change', () => {
+    mcpMessage('');
+    const row = mcp.connections.find(item => item.id === mcpId('selection').value);
+    if (row) mcpRender(row);
+    else { mcp.current = null; mcpId('editor').hidden = true; mcpControls(); }
+  });
+  mcpId('new').addEventListener('click', () => {
+    if (!mcpCanManage() || mcp.busy) return;
+    mcpId('selection').value = '';
+    mcpMessage('');
+    mcpRender(null);
+    mcpId('id').focus();
+  });
+  mcpId('definition').addEventListener('input', () => { mcp.dirty = true; mcpControls(); });
+  mcpId('target').addEventListener('change', () => {
+    mcp.dirty = true;
+    mcpTargetDescription();
+    if (mcp.current && mcp.current.definition.target_id !== mcpId('target').value) {
+      mcpId('tools').replaceChildren(mcpText('p', 'Changing the service clears the catalog and all tool grants. Save, then discover the new service.', 'muted'));
+    } else mcpTools(mcp.current);
+    mcpControls();
+  });
+  mcpId('reset').addEventListener('click', () => { mcpRender(mcp.current); mcpMessage('Form restored to the last loaded revision.'); });
+  for (const id of ['delete-confirm', 'discovery-confirm']) mcpId(id).addEventListener('input', mcpControls);
+  mcpId('save').addEventListener('click', () => mcpAction(async owner => {
+    if (!mcpCanManage()) throw Error('This credential cannot manage MCP connections.');
+    const id = mcpId('id').value.trim();
+    if (!id || !mcpId('label').value.trim() || !mcpId('target').value) {
+      throw Error('Enter a connection ID, display name and approved service.');
+    }
+    const definition = mcpDefinition();
+    const row = mcp.current ? await request(owner, '/mcp/connections/' + encodeURIComponent(id), 'PUT',
+      { expected_revision: mcp.current.revision, definition }) :
+      await request(owner, '/mcp/connections', 'POST', { id, definition });
+    await mcpSaved(owner, row, 'Saved. New and subsequent calls use the current revision; older queued calls must be submitted again.');
+  }));
+  mcpId('discover').addEventListener('click', () => mcpAction(async owner => {
+    const row = mcp.current;
+    if (!mcpCanManage() || !row || !mcpId('discovery-confirm').checked || mcp.dirty) return;
+    const updated = await request(owner, '/mcp/connections/' + encodeURIComponent(row.id) + '/discover',
+      'POST', { expected_revision: row.revision });
+    await mcpSaved(owner, updated, 'Connection tested and catalog refreshed. All tool grants were removed. Review identities and permissions, then save before using any tool.');
+  }));
+  mcpId('disable').addEventListener('click', () => mcpAction(async owner => {
+    const row = mcp.current;
+    if (!mcpCanManage() || !row) return;
+    const updated = await request(owner, '/mcp/connections/' + encodeURIComponent(row.id), 'PUT',
+      { expected_revision: row.revision, definition: { ...row.definition, enabled: false } });
+    await mcpSaved(owner, updated, 'Connection disabled. Queued and subsequent calls are denied. A call already dispatched may finish.');
+  }));
+  mcpId('delete').addEventListener('click', () => mcpAction(async owner => {
+    const row = mcp.current;
+    if (!mcpCanManage() || !row || mcpId('delete-confirm').value.trim() !== row.id) return;
+    await request(owner, '/mcp/connections/' + encodeURIComponent(row.id) + '?expected_revision=' + row.revision, 'DELETE');
+    if (!mcpOwns(owner)) return;
+    mcpList(mcp.connections.filter(item => item.id !== row.id));
+    mcpMessage('Connection deleted. Its ID is retained for audit and cannot be reused.');
+  }));
+  mcpId('export').addEventListener('click', () => mcpAction(async owner => {
+    const payload = await request(owner, '/mcp/export');
+    if (!mcpOwns(owner)) return;
+    const encoded = JSON.stringify(payload, null, 2);
+    mcpId('import-json').value = encoded;
+    const url = URL.createObjectURL(new Blob([encoded + '\n'], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'agentic-mcp-connections.json';
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    mcpMessage('Exported connection definitions and revision numbers. Endpoint credentials are not included.');
+  }));
+  mcpId('import').addEventListener('click', () => mcpAction(async owner => {
+    if (!mcpCanManage()) return;
+    let payload;
+    try { payload = JSON.parse(mcpId('import-json').value); }
+    catch { throw Error('Enter valid JSON containing a connections array.'); }
+    if (!payload || !Array.isArray(payload.connections)) throw Error('The import must contain a connections array.');
+    await request(owner, '/mcp/import', 'POST', payload);
+    if (!mcpOwns(owner)) return;
+    await mcpLoad(owner);
+    if (mcpOwns(owner)) mcpMessage('Definitions imported atomically. Review the current revisions and discover any new or changed service before granting tools.');
+  }));
+  async function mcpHistory(owner, nextPage = false) {
+    if (!mcpCanManage() || (nextPage && !mcp.historyMore)) return;
+    const after = nextPage ? mcp.historyAfter : 0;
+    const events = await request(owner, '/mcp/events?after=' + after + '&limit=100');
+    if (!mcpOwns(owner)) return;
+    if (!Array.isArray(events) || events.length > 100 || events.some((event, index) =>
+      !Number.isSafeInteger(event?.id) || event.id <= (index ? events[index - 1].id : after))) {
+      throw Error('The MCP history page has an invalid event cursor. Reload the history.');
+    }
+    if (!nextPage) mcpResetHistory();
+    if (events.length) {
+      const first = mcp.historySeen + 1;
+      mcp.historySeen += events.length;
+      mcp.historyAfter = events[events.length - 1].id;
+      mcp.historyRange = 'Showing events ' + first + '–' + mcp.historySeen +
+        ' (IDs ' + events[0].id + '–' + mcp.historyAfter + ').';
+      // Render one bounded page; later history stays reachable without growing
+      // the page's memory and DOM indefinitely.
+      mcpId('audit').textContent = JSON.stringify(events, null, 2);
+    }
+    mcp.historyMore = events.length === 100;
+    mcpId('history-status').textContent = (mcp.historyRange || 'No changes recorded.') + ' ' +
+      (mcp.historyMore ? 'More events may be available. Load the next page to continue.' :
+        'Reached the current end. Reload history to check for new changes.');
+  }
+  mcpId('history').addEventListener('click', () => mcpAction(owner => mcpHistory(owner)));
+  mcpId('history-next').addEventListener('click', () => mcpAction(owner => mcpHistory(owner, true)));
+  byId('token').addEventListener('input', mcpResetIdentity);
+  mcpControls();
 })();
 </script></body></html>

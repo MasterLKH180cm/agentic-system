@@ -32,7 +32,7 @@ def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dic
                 "answer": str(values[-1]) if valid else "", "citations": [],
                 "evaluator": "bounded_arithmetic"}
     original = {name: item["result"] for name, item in observations.items()
-                if item["tool"] in {"rag.search", "memory.search", "math.calculate", "data.merge"}}
+                if item["tool"] in {"rag.search", "memory.search", "math.calculate", "data.merge", "mcp.call"}}
     original.update({name: item["result"] for name, item in observations.items()
                      if item["tool"] == "model.summarize" and is_refused(item["result"])})
     if memory_evidence:
