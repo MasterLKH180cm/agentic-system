@@ -29,7 +29,8 @@ stay local unless explicitly configured otherwise.
 
 ## Contents
 
-- [Technical inventory — models, embeddings, tokenizers, MCP and tools](docs/TECHNICAL_INVENTORY.md)
+- [Technical specifications — models, embeddings, tokenizers, MCP and tools](#technical-specifications)
+- [Detailed technical inventory / 技術規格清單](docs/TECHNICAL_INVENTORY.md)
 - [12-layer coverage](#12-layer-coverage)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
@@ -65,6 +66,141 @@ external service or production topology has been verified.
 | **L10 · Persistence** | Default PostgreSQL; explicit SQLite development; [PostgreSQL adapter](agentic/postgres.py); [local/S3 artifacts](agentic/storage_adapters.py); optional Redis limits | PostgreSQL pools connections and serializes per run with a shared legacy-lock bridge; synthetic measurements do not establish production capacity or high availability |
 | **L11 · Governance** | Versioned tool/namespace/budget policies, disjoint approvers, provider-secret validation, redacted event metadata | Events are append-only application records, not a tamper-evident audit system |
 | **L12 · Observability & Quality** | [Optional OTLP traces/metrics](agentic/telemetry.py), usage records, durable refusal reasons and terminal REST/SSE/MCP inspection | Protocol tests and synthetic outcomes do not establish general answer quality or paid-provider quality |
+
+## Technical specifications
+
+These are the implemented contracts in `agentic-system-platform 0.5.0`.
+The API and independent workers execute workflows; the RAGs service owns
+document ingestion, embeddings, tokenizers and retrieval. Model IDs below are
+shipped defaults or deployment recipes. Optional runtimes require their
+dependencies, configuration and model assets before execution.
+
+### Generation models and routes
+
+| Selection | Model or endpoint contract | Configuration |
+| --- | --- | --- |
+| `offline` | Deterministic planning and extractive synthesis; no hosted model | Default `AGENT_MODEL_PROVIDER` |
+| `openai` | OpenAI-compatible `/chat/completions`; default `gpt-4.1-mini` | Model ID, endpoint and credential are operator-selected |
+| `anthropic` | Native `/messages`; default `claude-sonnet-4-5` | Separate Anthropic adapter and credential |
+| `inkling` | Hosted Tinker preset, `thinkingmachines/Inkling-2-Mini` | `TINKER_API_KEY` or its `_FILE`; preset reasoning effort `high` |
+| `inkling-local` route preset | Self-hosted `thinkingmachines/Inkling-2-Mini`; default `http://127.0.0.1:8080/v1` | Configure a route and start the model server separately |
+| LiteLLM deployment | Approved aliases such as `gateway/inkling-2-mini-iq4nl-v1` and the Qwen recipe `gateway/qwen3-1.7b-q8_0-v1` | Optional external proxy behind the OpenAI-compatible adapter |
+
+`AGENT_MODEL_PROVIDER` accepts `offline`, `openai`, `anthropic` and `inkling`.
+`routed` is an effective `/capabilities` state when explicit routes accompany
+the offline default, not a selector value. The two native route adapters are
+**OpenAI-compatible and Anthropic**. Gateway upstream support does not add native
+adapters to Agentic or establish feature parity across every upstream model.
+
+`AGENT_MODEL_ROUTES_JSON` accepts **1–8 ordered routes** for planning, synthesis
+and the reserved evaluation purpose. The current evaluator uses bounded program
+checks, not an LLM judge. Fallback applies to transport errors, HTTP 429 and 5xx.
+OpenAI-compatible routes may declare `supports_json_schema:true`; all candidate
+routes must support the requested contract, and outputs are validated locally.
+Schema size, nesting and expansion are bounded; external references are rejected.
+OpenAI-compatible output defaults to `max_completion_tokens`, with an explicit
+`max_tokens` option; the local Inkling preset selects `max_tokens`.
+
+Model budgets default to **12,000 accounting units per run** and **1,000 output
+tokens per call**. Full prompt/schema inputs use conservative UTF-8-byte
+accounting, then valid provider usage reconciles reservations. The **90-second**
+default model deadline includes fallback routes. RAG provider costs have their
+own boundary. See [models and budgets](#models-and-budgets),
+[route definitions](agentic/config.py) and [model validation](agentic/model.py).
+
+### Embedding models and tokenizers in RAGs
+
+The companion catalog provides **6 embedding providers and 22 presets**:
+
+| RAG provider | Preset IDs available to `rags configure --embedding` | Runtime requirement |
+| --- | --- | --- |
+| `local` | `offline` | Deterministic 384-dimensional hash demonstration |
+| `fastembed` | `bge-small-en`, `bge-base-en`, `bge-small-zh`, `multilingual-minilm`, `multilingual-e5-large`, `jina-code`, `nomic-v1.5`, `qwen3-0.6b` | `encoders` extra, supported CPU ONNX runtime and weights |
+| `sentence_transformers` | `st-minilm`, `st-mpnet`, `st-multilingual-e5-base`, `st-multilingual-e5-small`, `st-bge-m3` | `sentence-transformers` extra, supported text Transformer runtime and weights |
+| `openai` | `openai-small`, `openai-large`, `openai-ada` | `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`; configured API credentials |
+| `ollama` | `ollama-nomic`, `ollama-mxbai`, `ollama-bge-m3`, `ollama-embeddinggemma` | Running Ollama server with pulled models; native `/api/embed`, `truncate:false` |
+| `router` | `gateway` | Approved embedding alias plus the model's complete-input tokenizer/window contract |
+
+The count includes the hash demonstration and gateway alias. Use
+`rags models list`, `rags models show PRESET` or interactive `rags configure` to
+choose a preset; compatible custom IDs use `--provider` and `--model`.
+The [RAG model catalog](https://github.com/MasterLKH180cm/RAGs/blob/master/rags/model_catalog.py)
+and [complete model/size table](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/TECHNICAL_INVENTORY.md)
+map every preset to its exact model ID, output dimensions and task prefixes.
+Provider/Router vectors allow up to 16,384 dimensions, PostgreSQL document
+vectors up to 16,000, and Collections records up to 4,096; the selected model
+and storage must both support the resulting vector.
+
+There are **5 tokenizer backends and 8 CLI choices**:
+
+| CLI choice | Backend | Input requirement |
+| --- | --- | --- |
+| `unicode` | `unicode` | Unicode code-point units; not model tokens |
+| `utf8-bytes` | `utf8_bytes` | Conservative UTF-8-byte accounting |
+| `cl100k-base`, `o200k-base`, `p50k-base`, `r50k-base` | `tiktoken` | The exact encoding appropriate to the selected model |
+| `huggingface` | `huggingface` | Approved local `tokenizer.json`; `tokenizers` extra |
+| `sentencepiece` | `sentencepiece` | Approved local `.model` file; `tokenizers` extra |
+
+`RAGS_TOKENIZER_JSON` controls source chunking;
+`RAGS_GENERATION_TOKENIZER_JSON` controls RAG generation context packing;
+`RAGS_EMBEDDING_TOKENIZER_JSON` plus `RAGS_EMBEDDING_MAX_TOKENS` declare a custom
+embedding input budget. These settings do not change Agentic's own accounting.
+RAG Admin Settings provides selectors and a CLI command preview. Changing an
+embedding identity requires document reindexing or a new collection. Follow
+[the full-stack setup](#choose-an-embedding-model-and-tokenizer) for extras,
+mounted tokenizer files, feature permissions and Compose configuration.
+
+### MCP and tool calling
+
+The `agentic-workflows` MCP server is an authenticated **stdio bridge** to the
+running Agent API. It checks capabilities at startup and on calls.
+
+| MCP tool | API operation | Effect |
+| --- | --- | --- |
+| `start_research_workflow(goal)` | `POST /workflows` | Submit a goal; advanced configuration uses REST |
+| `get_workflow_status(workflow_id)` | `GET /workflows/{id}` | Read workflow state, results and citations |
+| `get_workflow_events(workflow_id)` | `GET /workflows/{id}/events` | Read durable event records |
+
+MCP grants no approval capability and exposes no HTTP/SSE MCP transport or
+generic external MCP client hub. Configure clients in [MCP clients](#mcp-clients).
+
+Agentic executes **validated JSON plan → durable DAG → typed worker tools**.
+Its text-model adapter rejects native `tool_calls` and `function_call` responses.
+The companion RAG native agent has its own function-calling loop.
+
+| Public workflow tool | Contract |
+| --- | --- |
+| `rag.search` | Tenant-authenticated document `/query` with `generate:false`; preserve evidence admission and refusal; independent Collections are not searched |
+| `model.summarize` | Synthesize dependency evidence, or produce extractive output offline; refuse when no usable evidence exists |
+| `math.calculate` | Bounded arithmetic AST; no arbitrary Python execution |
+| `data.merge` | Combine dependency results while retaining refused-source quarantine |
+| `memory.search` | Tenant/namespace lexical recall, at most 10 results |
+| `artifact.publish` | Save bounded content-addressed JSON locally or in S3; require an independent approver |
+
+`agent.run` and `workflow.plan` are **two internal runtime steps**, unavailable
+for direct user submission. Parameters are validated at submission, planning
+and execution. [Tool schemas](agentic/schemas.py) and [handlers](agentic/tools.py)
+define the contract; [parallel steps and approval](#parallel-steps-and-approval)
+shows an executable workflow.
+
+### Runtime, persistence and operational limits
+
+| Area | Implemented specification |
+| --- | --- |
+| Platform | Python ≥3.11, FastAPI, Pydantic 2, HTTPX, JSON Schema and PyJWT; Hatchling package and locked uv dependencies |
+| Orchestration | Explicit DAG: ≤24 steps, ≤16 dependencies per step; generated plan: ≤8 steps; agent loop: default 3, maximum 5 rounds |
+| Workers and recovery | Default concurrency 4, maximum 16; renewable leases, fencing, bounded retries, absolute deadlines and cancellation; at-least-once tool execution requires idempotent effects |
+| Persistence | Default PostgreSQL deployment; explicit SQLite development; immutable definitions and durable run snapshots; separate Agent/RAG databases and application roles |
+| Memory and artifacts | Lexical namespace memory with TTL/provenance; content ≤16,000 characters; approved JSON artifacts ≤100,000 bytes in local/S3 storage |
+| Identity and policy | Tenant bearer keys or validated JWT/JWKS; reader/requester/approver roles; disjoint requester/approver identities; 18 feature permissions intersected with run policy |
+| Interfaces | REST, web UI, durable SSE with reconnect IDs, signed inbound webhooks and stdio MCP; SSE carries workflow events, not LLM tokens |
+| Observability | Durable events/usage and optional OpenTelemetry SDK OTLP/HTTP traces and metrics; attributes omit raw model/source content |
+| Optional services | Redis rate limiting, S3 artifacts, telemetry and model/research services require their extras/configuration; Redis is not the work queue |
+
+See [12-layer coverage](#12-layer-coverage), [deployment configuration](#deployment-configuration)
+and the [source-linked limits inventory](docs/TECHNICAL_INVENTORY.md) for the
+remaining bounds. Availability, successful protocol execution and measured
+model quality are recorded separately in [validation and limits](#validation-and-limits).
 
 ## Architecture
 
@@ -499,7 +635,7 @@ Set `base_url` to the actual service endpoint and supply its explicitly named
 `LOCAL_INKLING_API_KEY` or `LOCAL_INKLING_API_KEY_FILE`. Local authenticated
 presets require an explicit `api_key_env`; they never inherit hosted keys.
 Custom credential variables need an explicit mapping to both Compose clients,
-as described under [runtime environment](#complete-runtime-environment).
+as described under [Docker configuration](#docker-configuration).
 
 Container loopback points to the container itself. A model server running on the
 host or in another container needs a reachable host/service URL with required
@@ -708,7 +844,7 @@ tenant/namespace policy, budgets, leases and evidence refusal remain mandatory.
 The RAG permission map is separate: `RAGS_FEATURES_FILE` and
 `RAGS_FEATURES_JSON` govern ingestion, retrieval strategies, chunkers, tokenizers,
 models, sidecars and original-image access. See the
-[complete RAG feature/configuration reference](https://github.com/MasterLKH180cm/RAGs#feature-and-operational-configuration).
+[complete RAG feature/configuration reference](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/README_REFERENCE.md#feature-and-operational-configuration).
 The full stack mounts both files and forwards each map only to the relevant service.
 
 
@@ -748,7 +884,7 @@ records the migration and database-selection requirements.
 
 This is the offline/legacy SQLite path, separate from the default PostgreSQL Compose deployment.
 
-Start RAGs using its [explicit SQLite development instructions](https://github.com/MasterLKH180cm/RAGs#explicit-sqlite-development).
+Start RAGs using its [explicit SQLite development instructions](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/README_REFERENCE.md#explicit-sqlite-development).
 In this repository, create an environment once:
 
 ```bash
@@ -990,7 +1126,7 @@ Token prices must be supplied by the operator before using monetary budgets.
 RAG supports independent `RAGS_EMBEDDING_BASE_URL/API_KEY/MODEL` and
 `RAGS_GENERATION_BASE_URL/API_KEY/MODEL`, plus matching `*_API_KEY_FILE`.
 These override the selected provider's legacy settings. The full
-[RAG environment table](https://github.com/MasterLKH180cm/RAGs#complete-runtime-environment)
+[RAG environment table](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/README_REFERENCE.md#core-runtime-environment)
 and this repository's template include tokenizer/chunker JSON, context/output/
 envelope budgets, iterations, federation, model caches, research backends,
 admission profiles and feature files. All named settings are forwarded explicitly.
@@ -1128,7 +1264,7 @@ legacy SQLite files; the new `postgres-data` volume holds deployed database data
 
 Changing a DSN starts using that store; it does not copy history. Stop API and
 workers before a planned transition and back up both stores. The
-[RAG SQLite importer](https://github.com/MasterLKH180cm/RAGs#database-migration-and-backups)
+[RAG SQLite importer](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/README_REFERENCE.md#database-migration-and-backups)
 transactionally preserves its source/revision/image data in a fresh pgvector
 target. It does not migrate Agent workflow history. Existing Agent SQLite runs
 must remain accessible through their old deployment, or undergo a separately
