@@ -12,6 +12,7 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import lru_cache
 from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any, Literal
@@ -21,6 +22,8 @@ import httpx
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 NAME = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$"
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -31,7 +34,11 @@ MAX_SCHEMA_BYTES = 8192
 MAX_ARGUMENT_BYTES = 16384
 MAX_RESULT_BYTES = 65536
 MAX_CATALOG_BYTES = 196608
+MAX_SCHEMA_CACHE_ENTRIES = 128
 _CONNECTION_SLOTS = BoundedSemaphore(8)
+# An explicit empty registry never retrieves resources from HTTP or the local
+# filesystem. Each validator still owns its schema and local reference state.
+_LOCAL_SCHEMA_REGISTRY = Registry()
 
 
 class MCPConfigurationError(ValueError):
@@ -61,9 +68,10 @@ class MCPAuthorizationError(PermissionError):
 def _json(value: Any, limit: int, message: str) -> str:
     try:
         result = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        size = len(result.encode("utf-8"))
     except (TypeError, ValueError, OverflowError, RecursionError):
         raise MCPContractError(message) from None
-    if len(result.encode("utf-8")) > limit:
+    if size > limit:
         raise MCPContractError(message)
     return result
 
@@ -247,6 +255,8 @@ def _bounded_tree(value: Any, *, depth=0, budget=None) -> None:
     elif isinstance(value, list):
         for item in value:
             _bounded_tree(item, depth=depth + 1, budget=budget)
+    elif value is not None and not isinstance(value, (str, int, float, bool)):
+        raise MCPContractError("MCP JSON contains an unsupported value")
 
 
 def validate_schema(schema: Any) -> dict:
@@ -254,11 +264,23 @@ def validate_schema(schema: Any) -> dict:
 
 Regex and recursive references are excluded because validation of untrusted
 schemas must not run an unbounded regex or recurse through a cyclic contract.
-Simple local $defs references are allowed and checked for cycles.
+Canonical local $defs references are allowed and checked for cycles. The bounded
+cache remembers only successful schema validation, never permissions or data.
 """
     if not isinstance(schema, dict) or schema.get("type") != "object":
         raise MCPContractError("MCP tool input schema must describe an object")
-    _json(schema, MAX_SCHEMA_BYTES, "MCP input schema exceeds limits")
+    canonical = _json(schema, MAX_SCHEMA_BYTES, "MCP input schema exceeds limits")
+    # Inspect the original JSON types before serialization can normalize them.
+    _bounded_tree(schema)
+    _checked_schema(canonical)
+    # A caller may mutate its input or the returned catalog. Neither can change
+    # the cache's key or another call's validator/reference resolution state.
+    return json.loads(canonical)
+
+
+@lru_cache(maxsize=MAX_SCHEMA_CACHE_ENTRIES)
+def _checked_schema(canonical: str) -> None:
+    schema = json.loads(canonical)
     _bounded_tree(schema)
 
     visits = [2048]
@@ -279,7 +301,8 @@ Simple local $defs references are allowed and checked for cycles.
                 raise MCPContractError("MCP schemas must use the supported JSON Schema dialect")
             if "$ref" in node:
                 ref = node["$ref"]
-                if not isinstance(ref, str) or not ref.startswith("#/$defs/") or ref in refs:
+                if (not isinstance(ref, str) or not ref.startswith("#/$defs/") or ref in refs
+                        or "%" in ref or re.search(r"~(?:[^01]|$)", ref)):
                     raise MCPContractError("MCP schema references must be acyclic local definitions")
                 target = schema
                 try:
@@ -287,6 +310,8 @@ Simple local $defs references are allowed and checked for cycles.
                         target = target[part.replace("~1", "/").replace("~0", "~")]
                 except (KeyError, TypeError):
                     raise MCPContractError("Invalid local MCP schema reference") from None
+                if not isinstance(target, (dict, bool)):
+                    raise MCPContractError("Local MCP references must identify a schema")
                 visit(target, refs | {ref})
             for key, child in node.items():
                 if key in schema_maps and isinstance(child, dict):
@@ -303,7 +328,6 @@ Simple local $defs references are allowed and checked for cycles.
         Draft202012Validator.check_schema(schema)
     except (SchemaError, ValueError, TypeError, RecursionError):
         raise MCPContractError("Invalid MCP input schema") from None
-    return schema
 
 
 def _arguments(schema: dict, arguments: dict, *, output: bool = False) -> None:
@@ -312,10 +336,10 @@ def _arguments(schema: dict, arguments: dict, *, output: bool = False) -> None:
         raise MCPContractError("MCP tool " + label + " must be an object")
     _json(arguments, MAX_RESULT_BYTES if output else MAX_ARGUMENT_BYTES, "MCP " + label + " exceeds limits")
     _bounded_tree(arguments)
-    validate_schema(schema)
+    approved_schema = validate_schema(schema)
     try:
-        valid = Draft202012Validator(schema).is_valid(arguments)
-    except (ValidationError, ValueError, TypeError, RecursionError, ArithmeticError):
+        valid = Draft202012Validator(approved_schema, registry=_LOCAL_SCHEMA_REGISTRY).is_valid(arguments)
+    except (ValidationError, ValueError, TypeError, RecursionError, ArithmeticError, Unresolvable):
         raise MCPContractError("MCP " + label + " could not be validated") from None
     if not valid:
         raise MCPContractError("MCP " + label + " does not match the approved tool schema")
@@ -441,6 +465,7 @@ class MCPManager:
 
     def snapshot(self, tenant: str, subject: str) -> list[dict]:
         bindings = []
+        fingerprints = {}
         for row in self.store.mcp_list(tenant):
             definition = row["definition"]
             if row.get("deleted") or not definition.get("enabled") or not _allowed(
@@ -457,8 +482,11 @@ class MCPManager:
                 if (not grant.get("enabled") or not _allowed(subject, grant.get("allowed_subjects", []))
                         or policy is None or not policy.idempotent or tool is None):
                     continue
+                target_id = definition["target_id"]
+                if target_id not in fingerprints:
+                    fingerprints[target_id] = target.fingerprint()
                 bindings.append({"connection_id": row["id"], "revision": row["revision"],
-                                 "target_fingerprint": target.fingerprint(), "tool": name,
+                                 "target_fingerprint": fingerprints[target_id], "tool": name,
                                  "description": tool["description"], "input_schema": tool["input_schema"],
                                  "output_schema": tool.get("output_schema"),
                                  "read_only": policy.read_only, "idempotent": policy.idempotent,

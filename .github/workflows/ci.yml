@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -126,7 +126,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -170,6 +170,21 @@ jobs:
           --cov-report=html:reports/testing/coverage-html
       - name: Enforce complete-package line and branch floors
         run: python scripts/check_coverage.py
+      - name: Compare MCP validation with the fixed baseline
+        id: mcp_validation_optimization
+        run: |
+          git fetch --no-tags --depth=1 origin 6c16d8968e33b1e9e7cfbf13a706929959beb147
+          python scripts/benchmark_mcp_validation.py \
+            --baseline-ref 6c16d8968e33b1e9e7cfbf13a706929959beb147 \
+            --repetitions 7 \
+            --report reports/testing/mcp-validation-optimization.json
+      - name: Publish MCP validation optimization evidence
+        if: ${{ always() && (steps.mcp_validation_optimization.outcome == 'success' || steps.mcp_validation_optimization.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentic-mcp-validation-optimization-evidence
+          path: reports/testing/mcp-validation-optimization.json
+          if-no-files-found: error
       - name: Publish test inventory, JUnit and coverage evidence
         uses: actions/upload-artifact@v4
         if: always()
@@ -257,7 +272,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
       - name: Put the sibling RAGs build context in place
         run: |
@@ -325,7 +340,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -459,7 +474,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -522,7 +537,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -628,7 +643,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 0be223ea4b322d8e274e3672e40d166d78bc1639 # exact managed-MCP reader companion
+          ref: a22766af5b8a5a69b3f0bea36ca10804a9499031 # exact tested tokenizer and managed-MCP companion
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5

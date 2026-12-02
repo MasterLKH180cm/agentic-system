@@ -134,6 +134,8 @@ credential environment references、允許 tenants，以及逐工具的 read-onl
 | Hot reload | DB connection／grant／catalog 更新即用新 revision；API／worker 每次呼叫重查；舊 queued／resumed call 拒絕；已送出效果無法撤回，舊 response 不採納 |
 | Restart | Target endpoint／executable、credential environment、角色與 feature bootstrap 設定需 API／worker 一起重啟；upstream identity／scope／service contract 改變須增加 target `config_version` 或換 ID |
 | Revision | 寫入以 `expected_revision` 做交易內比較；衝突回 409；刪除留下 tombstone；discovery 清空 grants，換 target 同時清空 catalog |
+| Schema 驗證 | 128 筆 process-local LRU，只重用完整 canonical schema 的合約檢查；每個 arguments／result 仍驗證。只接受 canonical `#/$defs/…` 參照，runtime registry 不載入外部資源 |
+| 快取與權限 | 不快取 tenant／subject／connection grants、credentials 或 payload；每次 snapshot 內才共用 target fingerprint，呼叫前後的 live revision／grant 重查不變 |
 | Config | `/mcp/import` 原子套用指定 entries，未列出者保留；`/mcp/export` 不含 credentials／target executable config；不以啟動匯入覆蓋 UI |
 | 上限 | 32 targets、32 active tenant connections、64 discovered tools／8 pages、每 run 32 authorized bindings；schema 8 KiB、arguments 16 KiB、result 64 KiB；操作 timeout 0.1–60 秒 |
 
@@ -301,6 +303,7 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 | 驗證類型 | 已有證據／gate | 能證明的範圍 |
 | --- | --- | --- |
 | Core regression | unit／integration／PostgreSQL tests；production coverage floors 85% lines、75% branches，且 selected tests 不得 skip | typed contracts、tenant isolation、durability、approvals、provider behavior；不是通用模型品質 |
+| 2026-12-02 完整回歸與最佳化 | [本機測試與量測](OPTIMIZATION_20261202.md)、[完整 cold／warm benchmark](mcp-validation-optimization-20261202.json)；CI 逐次重跑並保存 artifacts | schema 合約快取、mutation／concurrency／eviction、當前權限與兩服務 MCP；CPU microbenchmark 不代表端到端加速 |
 | Provider／approval 修正 | [review report](PROVIDER_APPROVAL_REVIEW.md) 與 [原始驗證記錄](testing-results-provider-approval.json) | 報告自身的 source snapshot；1,028 distinct pytest cases、兩服務 HTTP／worker／stdio MCP lifecycle 等歷史結果 |
 | 實際服務驗證 | [e2e_v02](../tests/e2e_v02.py)、[e2e_v03](../tests/e2e_v03.py)、[Compose smoke](../scripts/check_compose.py)、[CI](../.github/workflows/ci.yml) | API → worker → RAG → persistence → result 的完整路徑；Compose smoke 會寫入測試資料及重啟服務 |
 | Qwen generation，2026-11-23 | RAG generation 與 3 個 Agentic workflows 通過；raw benchmark 192 requests 中 160 通過、32 失敗 | 固定模型／runtime／資料的真實執行；raw contract gate 仍失敗，未允許 speedup 比較 |

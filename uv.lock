@@ -18,6 +18,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "referencing" },
     { name = "uvicorn" },
 ]
 
@@ -69,6 +70,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1,<8" },
     { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6,<7" },
     { name = "redis", marker = "extra == 'storage'", specifier = ">=5,<7" },
+    { name = "referencing", specifier = ">=0.37,<1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8,<1" },
     { name = "uvicorn", specifier = ">=0.30,<1" },
 ]
