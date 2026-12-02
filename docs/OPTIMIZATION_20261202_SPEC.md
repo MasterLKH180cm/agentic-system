@@ -40,6 +40,23 @@ profile's CPU time. This is attribution evidence, not an end-to-end latency clai
 
 ## O-AG-02: independent correctness and resilience review
 
+The independent review reproduced a reference-parsing mismatch: percent-encoded
+fragments were interpreted differently by the local safety walk and the JSON
+Schema resolver. A controlled local fixture demonstrated that this could bypass
+the supported-schema boundary. Before optimization, close this path by requiring
+canonical local JSON pointers (preserving valid `~0`/`~1` escapes) and rejecting
+ambiguous percent encoding and malformed escapes. Runtime validation must use an
+explicit registry that cannot retrieve external resources, even if a future
+prevalidation defect is introduced. Convert reference-resolution and invalid
+UTF-8 failures into the fixed MCP contract-error boundary. JSON canonicalization
+must not silently turn unsupported Python values into an accepted schema.
+
+Regression tests must be entirely in-memory: fail/spy on resource loading and
+assert that reference aliases cannot introduce unsupported validation keywords,
+cycles or external references. Cover both input and output schemas, valid local
+definitions, warmed-cache mutation, and the independent runtime registry guard.
+No remote service is required to verify this denial contract.
+
 Review MCP authorization, schema trust, concurrent updates, transport teardown,
 response handling and browser ownership with concrete reproductions. Preserve
 terminal-error semantics, fail-closed stale snapshots and credential separation.
