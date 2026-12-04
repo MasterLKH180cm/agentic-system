@@ -1,7 +1,7 @@
 """Tenant-scoped workflows, immutable definitions, memory and execution inspection."""
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -17,6 +17,7 @@ from agentic.memory import Memory
 from agentic.mcp_api import install_mcp_api
 from agentic.mcp_management import MCPManager
 from agentic.model import ModelGateway
+from agentic.queue_view import queue_summary
 from agentic.schemas import ApprovalIn, MemoryIn, NAME_PATTERN, REGISTRY_MODELS, WorkflowIn
 from agentic.store import QueueFull, Store
 from agentic.telemetry import install_telemetry
@@ -54,7 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": details})
 
     store = Store(config.db_path, lease_seconds=config.lease_seconds, max_attempts=config.max_attempts,
-                  step_timeout_seconds=config.step_timeout_seconds)
+                  step_timeout_seconds=config.step_timeout_seconds,
+                  interactive_reserved_slots=config.interactive_reserved_slots, interactive_burst=config.interactive_burst)
     auth = Authenticator(config)
     model = ModelGateway(config, store)
     tools = Tools(config, model, store)
@@ -70,16 +72,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_telemetry(app, allowed=config.features.enabled("telemetry"))
 
     async def submit_workflow(payload: WorkflowIn, tenant: str, *, principal=None) -> dict:
+        async def replay(result):
+            if principal is not None:
+                original = await run_sync(store.get, tenant, result["id"])
+                if original is None:
+                    raise LookupError("Workflow not found")
+                auth.require(principal, "workflow:write", {
+                    "tenant": tenant, "namespace": original["specification"].get("memory_namespace", "default"),
+                })
+            app.state.telemetry.queue_admission("duplicate")
+            return result
+
         try:
             control.validate_submission_features(payload)
             duplicate = await run_sync(store.duplicate, tenant, payload)
             if duplicate:
-                if principal is not None:
-                    original = await run_sync(store.get, tenant, duplicate["id"])
-                    auth.require(principal, "workflow:write", {
-                        "tenant": tenant, "namespace": original["specification"].get("memory_namespace", "default"),
-                    })
-                return duplicate
+                return await replay(duplicate)
             # Explicit plans that never call MCP must remain independent of the
             # tenant's external catalog (including catalog size/availability).
             # Pin a saved workflow's selected immutable version before inspecting
@@ -113,12 +121,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if payload.steps or payload.workflow_id:
                     control.validate_steps(compiled.steps, specification, features=config.features,
                                            online=config.provider != "offline")
-            return await run_sync(
+            result = await run_sync(
                 store.submit, tenant, compiled, specification=specification,
                 request_hash=store.fingerprint(payload), max_queued_runs=config.max_queued_runs,
+                max_global_queued_runs=config.max_global_queued_runs,
             )
+            if result["duplicate"]:
+                return await replay(result)
+            app.state.telemetry.queue_admission("accepted")
+            return result
         except QueueFull as exc:
-            raise HTTPException(429, "Tenant workflow queue is full") from exc
+            app.state.telemetry.queue_admission("full")
+            raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from exc
         except FeatureDisabled:
             raise
         except PermissionError as exc:
@@ -131,13 +145,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.submit_workflow = submit_workflow
 
-    def authorized_run(request: Request, tenant: str, run_id: str, action: str = "workflow:read", missing: int = 404):
+    def authorized_run(request: Request, tenant: str, run_id: str, action: str = "workflow:read", missing: int = 404,
+                       *, include_queue: bool = False):
         value = store.get(tenant, run_id)
         if value is None:
             raise HTTPException(missing, "Workflow not found")
-        auth.require(auth.authenticate(request.headers.get("authorization")), action, {
-            "tenant": tenant, "namespace": value["specification"].get("memory_namespace", "default"),
-        })
+        principal = auth.authenticate(request.headers.get("authorization"))
+        auth.require(principal, action, {"tenant": tenant, "namespace": value["specification"].get("memory_namespace", "default")})
+        if include_queue:
+            value["queue"] = queue_summary(value, can_write="workflow:write" in principal.scopes)
         return value
 
     @app.get("/live")
@@ -167,11 +183,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/workflows", status_code=status.HTTP_202_ACCEPTED)
     async def submit(
-        payload: WorkflowIn, request: Request,
+        payload: WorkflowIn, request: Request, response: Response,
         tenant: str = Depends(auth.tenant_dependency("workflow:write")),
     ) -> dict:
         principal = await run_sync(auth.authenticate, request.headers.get("authorization"))
-        return await submit_workflow(payload, tenant, principal=principal)
+        result = await submit_workflow(payload, tenant, principal=principal)
+        response.headers["Location"] = f"/workflows/{result['id']}"
+        return result
 
     @app.get("/workflows")
     def workflows(request: Request, tenant: str = Depends(auth.tenant_dependency("workflow:read"))) -> list[dict]:
@@ -188,7 +206,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/workflows/{run_id}")
     def workflow(run_id: str, request: Request, tenant: str = Depends(auth.tenant_dependency("workflow:read"))) -> dict:
-        value = authorized_run(request, tenant, run_id)
+        value = authorized_run(request, tenant, run_id, include_queue=True)
         value["usage"] = store.usage(tenant, run_id)
         return value
 

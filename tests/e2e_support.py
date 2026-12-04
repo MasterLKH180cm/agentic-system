@@ -164,9 +164,11 @@ class FaultProxy:
 
 
 class Services:
-    def __init__(self, *, step_timeout=7, postgres=None, rag_postgres=None, agent_env=None):
+    def __init__(self, *, step_timeout=7, postgres=None, rag_postgres=None, agent_env=None,
+                 agent_root=ROOT, rag_root=ROOT):
         self.step_timeout, self.postgres, self.rag_postgres = step_timeout, postgres, rag_postgres
         self.agent_env = agent_env or {}
+        self.agent_root, self.rag_root = Path(agent_root), Path(rag_root)
         self.children = []
         self.diagnostics = {}
         self.proxy = None
@@ -174,7 +176,8 @@ class Services:
 
     def start(self, name, command):
         log = self.stack.enter_context(open(self.directory / (name + ".log"), "w+"))
-        process = subprocess.Popen(command, cwd=ROOT, env=self.env, stdout=log, stderr=log, start_new_session=True)
+        source = self.rag_root if name == "rag" else self.agent_root
+        process = subprocess.Popen(command, cwd=source, env=self.env, stdout=log, stderr=log, start_new_session=True)
         self.children.append((name, process, log))
         return process
 

@@ -213,6 +213,10 @@ jobs:
         run: python tests/e2e_business_tools.py --report reports/testing/business-mcp.json
       - name: Run business workflows with concurrent clients and retries
         run: python tests/e2e_business_load.py --report reports/testing/business-workflow-load.json
+      - name: Verify tenant and workload fairness with two independent workers
+        run: |
+          python tests/e2e_queue_load.py --rag-root external/RAGs --report reports/testing/business-queue-sqlite.json
+          python tests/e2e_queue_sustained.py --rag-root external/RAGs --report reports/testing/business-queue-sustained-sqlite.json
       - name: Reconcile the journal under concurrent readers and writers
         run: python scripts/stress_business_journal.py --output reports/testing/business-journal-stress.json
       - name: Verify first-use tasks with a real stdio client
@@ -457,6 +461,12 @@ jobs:
           AGENT_E2E_POSTGRES_URL: postgresql://agenttest:disposable-ci-password@127.0.0.1:5432/agentv04
           RAGS_E2E_POSTGRES_URL: postgresql://agenttest:disposable-ci-password@127.0.0.1:5432/ragv04
         run: python tests/e2e_postgres_v04.py --report reports/testing/pgvector-http-v04.json
+      - name: Verify multi-tenant dispatch on PostgreSQL
+        env:
+          AGENT_E2E_POSTGRES_URL: postgresql://agenttest:disposable-ci-password@127.0.0.1:5432/agentv04
+        run: |
+          python tests/e2e_queue_load.py --rag-root external/RAGs --postgres --report reports/testing/queue-postgres.json
+          python tests/e2e_queue_sustained.py --rag-root external/RAGs --postgres --report reports/testing/queue-sustained-postgres.json
       - name: Publish actual storage and recovery evidence
         uses: actions/upload-artifact@v4
         if: always()

@@ -258,7 +258,15 @@ class Settings:
     features: Features = field(default_factory=Features)
     mcp: MCPSettings = field(default_factory=MCPSettings)
 
+    max_global_queued_runs: int = 1000
+    interactive_reserved_slots: int = 1
+    interactive_burst: int = 3
+
     def __post_init__(self):
+        if (type(self.max_global_queued_runs) is not int or not 1 <= self.max_global_queued_runs <= 100000
+                or type(self.interactive_reserved_slots) is not int or not 0 <= self.interactive_reserved_slots <= 1024
+                or type(self.interactive_burst) is not int or not 1 <= self.interactive_burst <= 100):
+            raise ValueError("Invalid workflow queue limits")
         if not isinstance(self.provider, str) or self.provider not in MODEL_PROVIDERS:
             raise ValueError("Unsupported model provider")
         if not isinstance(self.features, Features):
@@ -377,6 +385,9 @@ class Settings:
             lease_seconds=lease, heartbeat_seconds=heartbeat, step_timeout_seconds=timeout,
             max_attempts=attempts, max_model_output_tokens=output_tokens,
             max_model_tokens=token_limit, max_queued_runs=queued,
+            max_global_queued_runs=int(os.getenv("AGENT_MAX_GLOBAL_QUEUED_RUNS", "1000")),
+            interactive_reserved_slots=int(os.getenv("AGENT_QUEUE_INTERACTIVE_RESERVED_SLOTS", "1")),
+            interactive_burst=int(os.getenv("AGENT_QUEUE_INTERACTIVE_BURST", "3")),
             routes=routes, tenant_policies=policies,
             rag_admission_policy=os.getenv("AGENT_RAG_ADMISSION_POLICY", "compatibility"),
             rag_admission_profile_ids=tuple(profiles),

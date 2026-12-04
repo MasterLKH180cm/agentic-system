@@ -12,7 +12,7 @@
 <p class="muted" id="tool-help" role="status"></p><details><summary>Argument schema</summary><pre id="tool-schema"></pre></details>
 <label for="tool-args">Arguments (JSON)</label><textarea id="tool-args" maxlength="16384" spellcheck="false">{}</textarea></div>
 <div><button id="submit">Submit workflow</button></div></section>
-<section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><label for="step">Approval step ID</label><input id="step" list="pending-steps" aria-describedby="approval-help"><datalist id="pending-steps"></datalist><p id="approval-help" class="muted" aria-live="polite">Refresh status to see the steps awaiting approval.</p><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
+<section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><p id="queue-stage" role="status"></p><p id="queue-wait" class="muted"></p><p id="connection-status" class="muted" role="status"></p><label for="step">Approval step ID</label><input id="step" list="pending-steps" aria-describedby="approval-help"><datalist id="pending-steps"></datalist><p id="approval-help" class="muted" aria-live="polite">Refresh status to see the steps awaiting approval.</p><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
 <section id="mcp-management" aria-labelledby="mcp-heading">
 <h2 id="mcp-heading">MCP connections &amp; permissions</h2>
 <p class="muted mcp-help">Connect to operator-approved MCP services, discover their tools, and grant access to specific identities. Connection management and tool execution use separate permissions.</p>
@@ -72,7 +72,8 @@
   function releaseAction(id, owner) {
     if (actions.get(id) === owner) {
       actions.delete(id);
-      byId(id).disabled = byId(id).dataset.featureDisabled === 'true';
+      byId(id).disabled = byId(id).dataset.featureDisabled === 'true' ||
+        (id === 'cancel' && byId('cancel').dataset.allowed === 'false');
     }
   }
 
@@ -80,10 +81,56 @@
     const previous = state.stream;
     // Revoke ownership before abort: a resolved read may still resume later.
     state.stream = null;
+    stopWaitTicker();
+    byId('connection-status').textContent = '';
     if (previous) {
       previous.controller.abort();
       releaseAction('stream', previous);
     }
+  }
+
+  const workflowId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  function rememberRun(runId, push = false) {
+    const url = new URL(location.href);
+    url.hash = workflowId.test(runId) ? 'workflow=' + runId : '';
+    if (url.href !== location.href) history[push ? 'pushState' : 'replaceState'](null, '', url);
+  }
+
+  function restoreRun() {
+    const candidate = location.hash.slice('#workflow='.length);
+    byId('run').value = location.hash.startsWith('#workflow=') && workflowId.test(candidate) ? candidate : '';
+    byId('step').value = '';
+    resetView();
+  }
+
+  let waitTicker = null;
+  let queueRevision = null;
+  let queueTerminal = false;
+  function stopWaitTicker() {
+    clearInterval(waitTicker);
+    waitTicker = null;
+  }
+
+  function paintQueue(queue, live = false) {
+    const terminal = ['completed', 'failed', 'cancelled'].includes(queue.stage);
+    if ((queueTerminal && !terminal) || (queueRevision && queue.updated_at < queueRevision)) return;
+    queueTerminal = terminal;
+    queueRevision = queue.updated_at;
+    stopWaitTicker();
+    const labels = { queued: 'Queued', running: 'Running', waiting_approval: 'Awaiting approval',
+      waiting_for_step: 'Waiting for next step', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled' };
+    const active = queue.active_steps.length ? ' · ' + queue.active_steps.join(', ') : '';
+    byId('cancel').dataset.allowed = String(queue.can_cancel);
+    byId('cancel').disabled = !queue.can_cancel || actions.has('cancel');
+    byId('queue-stage').textContent = (labels[queue.stage] || queue.stage) + ' · ' + queue.class + active;
+    const began = performance.now();
+    const tick = () => {
+      const duration = queue.wait_seconds + (live && queue.stage === 'queued' ? (performance.now() - began) / 1000 : 0);
+      byId('queue-wait').textContent = queue.wait_seconds == null ? 'Initial queue wait unavailable.' :
+        'Initial queue wait: ' + Math.floor(duration) + 's' + (queue.stage === 'queued' && !live ? ' at last update.' : '.');
+    };
+    tick();
+    if (live && queue.stage === 'queued' && queue.wait_seconds != null) waitTicker = setInterval(tick, 1000);
   }
 
   function resetView() {
@@ -91,6 +138,12 @@
     stopFollowing();
     for (const [id, owner] of actions) releaseAction(id, owner);
     state.cursor = '';
+    queueRevision = null;
+    queueTerminal = false;
+    delete byId('cancel').dataset.allowed;
+    byId('cancel').disabled = false;
+    byId('queue-stage').textContent = '';
+    byId('queue-wait').textContent = '';
     byId('pending-steps').replaceChildren();
     byId('approval-help').textContent = 'Refresh status to see the steps awaiting approval.';
     byId('events').textContent = '';
@@ -146,7 +199,11 @@
         errorMessage(null, response.status);
       throw requestError(message, response.status);
     }
-    if (!response.ok) throw requestError(errorMessage(result, response.status), response.status);
+    if (!response.ok) {
+      const retry = response.headers.get('Retry-After');
+      const hint = /^\d{1,5}$/.test(retry || '') ? ' Retry in ' + retry + 's or later.' : '';
+      throw requestError(errorMessage(result, response.status) + hint, response.status);
+    }
     if (expectedStatus !== undefined && response.status !== expectedStatus) {
       throw requestError('Unexpected response (HTTP ' + response.status + ').');
     }
@@ -198,6 +255,7 @@
   function showResult(owner, result) {
     if (!isCurrent(owner)) return;
     byId('result').textContent = JSON.stringify(result, null, 2);
+    if (result.queue) paintQueue(result.queue);
     if (Array.isArray(result.steps)) {
       const pending = result.steps.filter(row => row.status === 'waiting_approval').map(row => row.id);
       byId('pending-steps').replaceChildren(...pending.map(id => new Option(id, id)));
@@ -240,7 +298,7 @@
     try {
       const result = await request(owner, '/workflows', 'POST', { ...payload, idempotency_key: submission.key }, 202);
       if (!result || typeof result.id !== 'string' ||
-          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.id) ||
+          !workflowId.test(result.id) ||
           typeof result.duplicate !== 'boolean') {
         throw requestError('The submission response was incomplete.');
       }
@@ -248,7 +306,9 @@
       state.submission = null;
       byId('run').value = result.id;
       owner.runId = result.id;
+      rememberRun(result.id, true);
       showResult(owner, result);
+      byId('queue-stage').textContent = 'Workflow accepted. Refresh status or follow events to see its current stage.';
     } catch (error) {
       if (!ownsSubmission()) return;
       if (error.definitive && !previouslyUncertain) state.submission = null;
@@ -263,7 +323,14 @@
   });
 
   action('cancel', async owner => {
-    showResult(owner, await request(owner, runPath(owner) + '/cancel', 'POST'));
+    const result = await request(owner, runPath(owner) + '/cancel', 'POST');
+    if (!isCurrent(owner)) return;
+    stopWaitTicker();
+    queueTerminal = true;
+    byId('cancel').dataset.allowed = 'false';
+    byId('queue-stage').textContent = 'Cancelled';
+    byId('queue-wait').textContent = '';
+    showResult(owner, result);
   });
 
   for (const [id, approved] of [['approve', true], ['reject', false]]) {
@@ -280,6 +347,19 @@
 
   action('stop', async () => stopFollowing());
 
+  function retryDelay(milliseconds, signal) {
+    return new Promise(resolve => {
+      function finish() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      }
+      const timer = setTimeout(finish, milliseconds);
+      signal.addEventListener('abort', finish, { once: true });
+      if (signal.aborted) finish();
+    });
+  }
+
   action('stream', async owner => {
     stopFollowing();
     const path = runPath(owner) + '/events/stream';
@@ -287,37 +367,68 @@
     owner.controller = new AbortController();
     state.stream = owner;
     const ownsStream = () => state.stream === owner && isCurrent(owner);
-    const headers = { Authorization: 'Bearer ' + owner.token };
-    if (state.cursor) headers['Last-Event-ID'] = state.cursor;
-    let reader;
+    let backoff = 1000;
     try {
-      const response = await fetch(path, { headers, signal: owner.controller.signal, cache: 'no-store' });
-      if (!ownsStream()) {
-        await response.body?.cancel();
-        return;
-      }
-      if (!response.ok) throw Error('Event stream refused (' + response.status + ').');
-      reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       while (ownsStream()) {
-        const { done, value } = await reader.read();
-        if (!ownsStream() || done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index;
-        while ((index = buffer.indexOf('\n\n')) >= 0) {
-          const event = buffer.slice(0, index);
-          buffer = buffer.slice(index + 2);
-          for (const line of event.split('\n')) {
-            if (line.startsWith('id: ')) state.cursor = line.slice(4);
+        const headers = { Authorization: 'Bearer ' + owner.token };
+        if (state.cursor) headers['Last-Event-ID'] = state.cursor;
+        let reader;
+        try {
+          const response = await fetch(path, { headers, signal: owner.controller.signal, cache: 'no-store' });
+          if (!ownsStream()) {
+            await response.body?.cancel();
+            return;
           }
-          if (!event.startsWith(':')) {
-            byId('events').textContent = (byId('events').textContent + '\n' + event).slice(-64000);
+          if (!response.ok) {
+            const error = requestError('Event stream refused (' + response.status + ').', response.status);
+            const retry = response.headers.get('Retry-After');
+            if (/^\d{1,5}$/.test(retry || '')) error.retryAfter = Number(retry) * 1000;
+            throw error;
           }
+          reader = response.body.getReader();
+          byId('connection-status').textContent = 'Following live events.';
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (ownsStream()) {
+            const { done, value } = await reader.read();
+            if (!ownsStream() || done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let index;
+            while ((index = buffer.indexOf('\n\n')) >= 0) {
+              const block = buffer.slice(0, index);
+              buffer = buffer.slice(index + 2);
+              const lines = block.split('\n');
+              const type = lines.find(line => line.startsWith('event: '))?.slice(7);
+              const id = lines.find(line => line.startsWith('id: '))?.slice(4);
+              if (id) state.cursor = id;
+              if (type === 'queue') {
+                paintQueue(JSON.parse(lines.find(line => line.startsWith('data: ')).slice(6)), true);
+              } else if (type) {
+                byId('events').textContent = (byId('events').textContent + '\n' + block).slice(-64000);
+              }
+              if (type === 'done' || type === 'auth_expired') {
+                byId('connection-status').textContent = type === 'done' ? 'Event stream complete.' :
+                  'Authorization expired. Enter a valid credential to reconnect.';
+                return;
+              }
+              if (id) backoff = 1000;
+            }
+          }
+        } catch (error) {
+          if (!ownsStream() || error.name === 'AbortError') return;
+          if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) throw error;
+          backoff = Math.max(backoff, error.retryAfter || 0);
+        } finally {
+          reader?.releaseLock();
+          if (ownsStream()) stopWaitTicker();
+        }
+        if (ownsStream()) {
+          byId('connection-status').textContent = 'Reconnecting from the last received event…';
+          await retryDelay(backoff + Math.random() * 250, owner.controller.signal);
+          backoff = Math.min(15000, backoff * 2);
         }
       }
     } finally {
-      reader?.releaseLock();
       if (state.stream === owner) state.stream = null;
     }
   });
@@ -368,6 +479,9 @@
   showToolPanel();
   byId('token').addEventListener('input', resetTools);
 
+  window.addEventListener('hashchange', restoreRun);
+  if (location.hash.startsWith('#workflow=')) restoreRun();
+  byId('run').addEventListener('change', () => rememberRun(byId('run').value.trim()));
   byId('run').addEventListener('input', () => {
     byId('step').value = '';
     resetView();

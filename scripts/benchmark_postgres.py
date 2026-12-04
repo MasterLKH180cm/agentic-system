@@ -18,7 +18,7 @@ import statistics
 import subprocess
 import sys
 import time
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import uuid
 
 
@@ -45,16 +45,25 @@ def measure(operation, samples, concurrency):
             "p99_ms": percentile(values, 99), "throughput_per_second": samples / elapsed}
 
 
+def schema_endpoint(endpoint, name):
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in {"postgresql", "postgres"}:
+        raise ValueError("Benchmark requires an explicit PostgreSQL URL")
+    # Retain transport/auth and other connection parameters when isolating the workload.
+    query = parse_qsl(parsed.query, keep_blank_values=True)
+    options = next((v for k, v in reversed(query) if k == "options"), "")
+    restricted = (options + f" -c search_path={name}").strip()
+    query = [(k, v) for k, v in query if k != "options"] + [("options", restricted)]
+    return urlunsplit(parsed._replace(query=urlencode(query, quote_via=quote)))
+
+
 @contextmanager
 def owned_database(endpoint):
     import psycopg
     from psycopg import sql
 
     name = "agent_bench_" + uuid.uuid4().hex
-    parsed = urlsplit(endpoint)
-    if parsed.scheme not in {"postgresql", "postgres"}:
-        raise ValueError("Benchmark requires an explicit PostgreSQL URL")
-    dsn = urlunsplit(parsed._replace(query=urlencode({"options": f"-c search_path={name}"}, quote_via=quote)))
+    dsn = schema_endpoint(endpoint, name)
     with psycopg.connect(endpoint, autocommit=True, connect_timeout=5) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
         try:

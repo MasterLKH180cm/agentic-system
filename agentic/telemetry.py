@@ -1,11 +1,11 @@
 """Optional OpenTelemetry with bounded, content-free attributes."""
-from contextlib import contextmanager
-from functools import lru_cache
+import math
 import os
 import time
+from contextlib import contextmanager
+from functools import lru_cache
 
 from agentic.features import Features
-
 
 SAFE_ATTRIBUTES = {"run.id", "step.id", "tool.name", "model.route", "model.provider",
                    "http.method", "http.route", "http.status_code", "outcome", "token.count"}
@@ -23,13 +23,13 @@ class Telemetry:
         if not endpoint:
             raise ValueError("Enabled telemetry requires OTEL_EXPORTER_OTLP_ENDPOINT")
         try:
-            from opentelemetry.sdk.resources import Resource
-            from opentelemetry.sdk.trace import TracerProvider
-            from opentelemetry.sdk.trace.export import BatchSpanProcessor
+            from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
             from opentelemetry.sdk.metrics import MeterProvider
             from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-            from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
         except ImportError as exc:
             raise ValueError("Install the telemetry extra to enable OpenTelemetry") from exc
         resource = Resource.create({"service.name": os.getenv("OTEL_SERVICE_NAME", "agentic-system")})
@@ -47,6 +47,22 @@ class Telemetry:
         meter = self.meter_provider.get_meter("agentic.runtime", "0.2.0")
         self.calls = meter.create_counter("agentic.operations", unit="1")
         self.latency = meter.create_histogram("agentic.operation.duration", unit="s")
+
+        self.queue_submissions = meter.create_counter("agentic.queue.submissions", unit="1")
+        self.queue_wait = meter.create_histogram(
+            "agentic.queue.initial_wait", unit="s",
+            description="Time from admission to first dispatch for workflows reaching a worker.",
+            explicit_bucket_boundaries_advisory=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 900),
+        )
+
+    def queue_admission(self, outcome: str) -> None:
+        if self.enabled and outcome in {"accepted", "duplicate", "full"}:
+            self.queue_submissions.add(1, {"outcome": outcome})
+
+    def queue_first_dispatch(self, workload: str, seconds: float | None) -> None:
+        if (self.enabled and workload in {"interactive", "batch"} and seconds is not None
+                and math.isfinite(seconds) and seconds >= 0):
+            self.queue_wait.record(seconds, {"queue.class": workload})
 
     @contextmanager
     def span(self, name: str, attributes: dict | None = None, context=None):

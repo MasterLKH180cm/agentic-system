@@ -215,8 +215,11 @@ def response_text(provider: str, data: dict) -> str:
 class ModelGateway:
     def __init__(self, config: Settings, store: Store | None = None):
         self.config = config
-        self.store = store or Store(config.db_path, lease_seconds=config.lease_seconds, max_attempts=config.max_attempts,
-                                    step_timeout_seconds=config.step_timeout_seconds)
+        self.store = store or Store(
+            config.db_path, lease_seconds=config.lease_seconds, max_attempts=config.max_attempts,
+            step_timeout_seconds=config.step_timeout_seconds, interactive_reserved_slots=config.interactive_reserved_slots,
+            interactive_burst=config.interactive_burst,
+        )
 
     @staticmethod
     def input_units(system: str, message: str, *, response_schema: dict | None = None) -> int:

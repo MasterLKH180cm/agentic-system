@@ -38,6 +38,10 @@ class Worker:
                     return
 
     async def process(self, job: dict) -> None:
+        if job.get("initial_queue_wait_seconds") is not None:
+            get_telemetry(self.tools.config.features.enabled("telemetry")).queue_first_dispatch(
+                job["queue_class"], job["initial_queue_wait_seconds"]
+            )
         local_deadline = time.monotonic() + self.timeout
         persisted_deadline = job.get("deadline_at", time.time() + self.timeout)
         # An offloaded mutation can outlive cancellation while waiting for its
@@ -152,8 +156,11 @@ def main() -> None:
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
     settings = Settings.from_env()
     get_telemetry(settings.features.enabled("telemetry"))
-    store = Store(settings.db_path, lease_seconds=settings.lease_seconds, max_attempts=settings.max_attempts,
-                  step_timeout_seconds=settings.step_timeout_seconds)
+    store = Store(
+        settings.db_path, lease_seconds=settings.lease_seconds, max_attempts=settings.max_attempts,
+        step_timeout_seconds=settings.step_timeout_seconds, interactive_reserved_slots=settings.interactive_reserved_slots,
+        interactive_burst=settings.interactive_burst,
+    )
     tools = Tools(settings, ModelGateway(settings, store), store)
     asyncio.run(Worker(store, tools, settings.max_parallel).serve())
 
