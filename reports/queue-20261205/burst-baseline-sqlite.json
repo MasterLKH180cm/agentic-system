@@ -1,0 +1,336 @@
+{
+  "schema_version": "mixed-tenant-queue-v1",
+  "agent": {
+    "commit": "d273783846374d07d186725eac341d79e5aa60fe",
+    "python_source_sha256": "59432331bdc7ed15270c0e3fa5a41b8e3c2b7e6cc489c568be2bac43ba014748"
+  },
+  "rag": {
+    "commit": "40c2f8927748eaec5f0d8ae24a0b3826bb7cadfb",
+    "python_source_sha256": "38307edecaa71e2f1448a41b1ec68b3c202811f3a89c6ef7be14d15c8f4628c2"
+  },
+  "storage": "SQLite",
+  "python": "3.12.16",
+  "sqlite_runtime_version": "3.53.1",
+  "worker_processes": 2,
+  "slots_per_worker": 1,
+  "verified_terminal_runs": {
+    "completed": 20,
+    "cancelled": 1
+  },
+  "measured_runs": 18,
+  "warmup_runs": 2,
+  "duplicate_submissions_verified": 1,
+  "cross_tenant_access_rejections_verified": 2,
+  "unexpected_workflow_errors": 0,
+  "retrying_steps": 0,
+  "observed_drain_seconds": 0.545,
+  "fairness": {
+    "both_tenants_short_before_older_batch_backlog_drained": false,
+    "quiet_batch_before_older_noisy_batch_backlog_drained": false,
+    "batch_progress_while_short_jobs_still_waited": true
+  },
+  "enforced_fairness": false,
+  "passed": true,
+  "groups": {
+    "all": {
+      "completed": 18,
+      "queue_ms": {
+        "p50": 465.708,
+        "p95": 544.569
+      },
+      "completion_ms": {
+        "p50": 534.335,
+        "p95": 577.262
+      }
+    },
+    "class/batch": {
+      "completed": 10,
+      "queue_ms": {
+        "p50": 295.06,
+        "p95": 482.259
+      },
+      "completion_ms": {
+        "p50": 379.11,
+        "p95": 577.262
+      }
+    },
+    "class/interactive": {
+      "completed": 8,
+      "queue_ms": {
+        "p50": 536.836,
+        "p95": 544.569
+      },
+      "completion_ms": {
+        "p50": 538.286,
+        "p95": 547.151
+      }
+    },
+    "noisy/batch": {
+      "completed": 8,
+      "queue_ms": {
+        "p50": 203.812,
+        "p95": 408.428
+      },
+      "completion_ms": {
+        "p50": 323.817,
+        "p95": 492.601
+      }
+    },
+    "noisy/interactive": {
+      "completed": 3,
+      "queue_ms": {
+        "p50": 543.457,
+        "p95": 544.569
+      },
+      "completion_ms": {
+        "p50": 546.309,
+        "p95": 547.151
+      }
+    },
+    "quiet/batch": {
+      "completed": 2,
+      "queue_ms": {
+        "p50": 465.708,
+        "p95": 482.259
+      },
+      "completion_ms": {
+        "p50": 552.109,
+        "p95": 577.262
+      }
+    },
+    "quiet/interactive": {
+      "completed": 5,
+      "queue_ms": {
+        "p50": 535.087,
+        "p95": 541.144
+      },
+      "completion_ms": {
+        "p50": 536.435,
+        "p95": 542.573
+      }
+    },
+    "tenant/noisy": {
+      "completed": 11,
+      "queue_ms": {
+        "p50": 316.866,
+        "p95": 544.569
+      },
+      "completion_ms": {
+        "p50": 404.715,
+        "p95": 547.151
+      }
+    },
+    "tenant/quiet": {
+      "completed": 7,
+      "queue_ms": {
+        "p50": 533.38,
+        "p95": 541.144
+      },
+      "completion_ms": {
+        "p50": 538.286,
+        "p95": 577.262
+      }
+    }
+  },
+  "runs": [
+    {
+      "job": "noisy-batch-0",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 26,
+      "last_completed_event_id": 37,
+      "queue_ms": 105.805,
+      "release_to_first_claim_ms": 4.813,
+      "completion_ms": 195.408
+    },
+    {
+      "job": "noisy-batch-1",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 28,
+      "last_completed_event_id": 39,
+      "queue_ms": 107.093,
+      "release_to_first_claim_ms": 11.245,
+      "completion_ms": 208.612
+    },
+    {
+      "job": "noisy-batch-2",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 38,
+      "last_completed_event_id": 49,
+      "queue_ms": 187.113,
+      "release_to_first_claim_ms": 95.927,
+      "completion_ms": 303.339
+    },
+    {
+      "job": "noisy-batch-3",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 40,
+      "last_completed_event_id": 51,
+      "queue_ms": 203.812,
+      "release_to_first_claim_ms": 117.346,
+      "completion_ms": 323.817
+    },
+    {
+      "job": "noisy-batch-4",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 50,
+      "last_completed_event_id": 59,
+      "queue_ms": 295.06,
+      "release_to_first_claim_ms": 213.064,
+      "completion_ms": 379.11
+    },
+    {
+      "job": "noisy-batch-5",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 52,
+      "last_completed_event_id": 63,
+      "queue_ms": 316.866,
+      "release_to_first_claim_ms": 239.134,
+      "completion_ms": 404.715
+    },
+    {
+      "job": "noisy-batch-6",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 60,
+      "last_completed_event_id": 73,
+      "queue_ms": 371.34,
+      "release_to_first_claim_ms": 298.481,
+      "completion_ms": 476.453
+    },
+    {
+      "job": "noisy-batch-7",
+      "tenant_group": "noisy",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 64,
+      "last_completed_event_id": 75,
+      "queue_ms": 408.428,
+      "release_to_first_claim_ms": 340.465,
+      "completion_ms": 492.601
+    },
+    {
+      "job": "quiet-batch-0",
+      "tenant_group": "quiet",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 74,
+      "last_completed_event_id": 83,
+      "queue_ms": 465.708,
+      "release_to_first_claim_ms": 404.517,
+      "completion_ms": 552.109
+    },
+    {
+      "job": "quiet-batch-1",
+      "tenant_group": "quiet",
+      "class": "batch",
+      "step_claims": 3,
+      "first_claim_event_id": 76,
+      "last_completed_event_id": 102,
+      "queue_ms": 482.259,
+      "release_to_first_claim_ms": 426.577,
+      "completion_ms": 577.262
+    },
+    {
+      "job": "noisy-interactive-0",
+      "tenant_group": "noisy",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 84,
+      "last_completed_event_id": 85,
+      "queue_ms": 543.457,
+      "release_to_first_claim_ms": 492.053,
+      "completion_ms": 547.151
+    },
+    {
+      "job": "noisy-interactive-1",
+      "tenant_group": "noisy",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 86,
+      "last_completed_event_id": 87,
+      "queue_ms": 543.442,
+      "release_to_first_claim_ms": 496.636,
+      "completion_ms": 544.662
+    },
+    {
+      "job": "noisy-interactive-2",
+      "tenant_group": "noisy",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 90,
+      "last_completed_event_id": 91,
+      "queue_ms": 544.569,
+      "release_to_first_claim_ms": 501.67,
+      "completion_ms": 546.309
+    },
+    {
+      "job": "quiet-interactive-0",
+      "tenant_group": "quiet",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 92,
+      "last_completed_event_id": 93,
+      "queue_ms": 541.144,
+      "release_to_first_claim_ms": 504.285,
+      "completion_ms": 542.573
+    },
+    {
+      "job": "quiet-interactive-1",
+      "tenant_group": "quiet",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 94,
+      "last_completed_event_id": 95,
+      "queue_ms": 536.836,
+      "release_to_first_claim_ms": 506.512,
+      "completion_ms": 538.286
+    },
+    {
+      "job": "quiet-interactive-2",
+      "tenant_group": "quiet",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 96,
+      "last_completed_event_id": 97,
+      "queue_ms": 535.087,
+      "release_to_first_claim_ms": 508.96,
+      "completion_ms": 536.435
+    },
+    {
+      "job": "quiet-interactive-3",
+      "tenant_group": "quiet",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 98,
+      "last_completed_event_id": 99,
+      "queue_ms": 533.38,
+      "release_to_first_claim_ms": 511.074,
+      "completion_ms": 534.37
+    },
+    {
+      "job": "quiet-interactive-4",
+      "tenant_group": "quiet",
+      "class": "interactive",
+      "step_claims": 1,
+      "first_claim_event_id": 100,
+      "last_completed_event_id": 101,
+      "queue_ms": 532.435,
+      "release_to_first_claim_ms": 515.005,
+      "completion_ms": 534.335
+    }
+  ],
+  "measured_at": "2026-12-04T20:21:22.899349+00:00"
+}

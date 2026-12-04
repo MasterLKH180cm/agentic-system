@@ -281,6 +281,17 @@
     });
   }
 
+  async function loadAcceptedQueue(owner) {
+    try {
+      const detail = await request(owner, runPath(owner));
+      if (isCurrent(owner) && detail.id === owner.runId) paintQueue(detail.queue);
+    } catch {
+      if (isCurrent(owner) && !queueRevision && !queueTerminal) {
+        byId('queue-stage').textContent = 'Workflow accepted. Status unavailable. Refresh status to try again.';
+      }
+    }
+  }
+
   action('submit', async owner => {
     resetView();
     byId('run').value = '';
@@ -308,7 +319,9 @@
       owner.runId = result.id;
       rememberRun(result.id, true);
       showResult(owner, result);
-      byId('queue-stage').textContent = 'Workflow accepted. Refresh status or follow events to see its current stage.';
+      byId('queue-stage').textContent = 'Workflow accepted. Loading current status…';
+      // The confirmed submission stays available even if this read fails.
+      void loadAcceptedQueue({ ...owner });
     } catch (error) {
       if (!ownsSubmission()) return;
       if (error.definitive && !previouslyUncertain) state.submission = null;

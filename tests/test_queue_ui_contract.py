@@ -117,7 +117,7 @@ def test_historical_missing_offset_never_breaks_detail_or_stream(system, stamp):
     client, store = system
     run = client.post("/workflows", json=MATH, headers=A).json()["id"]
     with store.connect() as db:
-        db.execute("UPDATE runs SET created_at=? WHERE id=?", (stamp, run))
+        db.execute("UPDATE runs SET created_at=?,specification='{}' WHERE id=?", (stamp, run))
     assert client.get(f"/workflows/{run}", headers=A).json()["queue"]["wait_seconds"] is None
     assert client.post(f"/workflows/{run}/cancel", headers=A).status_code == 200
     response = client.get(f"/workflows/{run}/events/stream", headers=A)

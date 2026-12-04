@@ -86,6 +86,59 @@ def test_zero_reservation_uses_one_shared_tenant_rotation(endpoint):
 
 
 @pytest.mark.integration
+def test_shared_tenant_turn_survives_draining_its_previously_served_class(endpoint):
+    store = Store(endpoint, interactive_reserved_slots=0)
+    first = submit(store, "one")
+    later = submit(store, "one", batch=True)
+    peer = submit(store, "two", batch=True)
+    job = store.claim()
+    assert job["run_id"] == first and store.complete(job, {})
+    next_job = store.claim()
+    assert next_job["run_id"] == peer
+    assert store.claim()["run_id"] == later
+
+
+@pytest.mark.integration
+def test_old_worker_events_capture_first_claim_approval_cancel_and_retry_during_rollout(endpoint):
+    store = Store(endpoint)
+    run = submit(store, "team")
+    def legacy_event(rid, kind, timestamp):
+        with store._run_connection(rid, tenant="team") as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if kind == "started":
+                conn.execute("UPDATE steps SET status='leased',attempts=attempts+1,lease_token='old',lease_until=0 "
+                             "WHERE run_id=? AND id='a'", (rid,))
+                conn.execute("UPDATE runs SET status='running' WHERE id=?", (rid,))
+            conn.execute("INSERT INTO events(timestamp,tenant,run_id,step_id,type,payload) "
+                         "VALUES(?,'team',?,'a',?,'{}')", (timestamp, rid, kind))
+
+    first = "2026-12-05T01:20:00+00:00"
+    late = "2026-12-05T01:21:00+00:00"
+    legacy_event(run, "approval_requested", first)
+    row = store.get("team", run)
+    assert row["first_dispatched_at"] == first and row["first_claimed_at"] is None
+    legacy_event(run, "started", late)
+    assert store.get("team", run)["first_claimed_at"] == late
+    reclaimed = store.claim()
+    assert reclaimed["run_id"] == run and reclaimed["initial_queue_wait_seconds"] is None
+    assert store.cancel("team", run)
+    row = store.get("team", run)
+    assert row["first_dispatched_at"] == first and row["first_claimed_at"] == late
+    cancelled = submit(store, "team")
+    legacy_event(cancelled, "started", first)
+    assert store.cancel("team", cancelled)
+    row = store.get("team", cancelled)
+    assert row["first_dispatched_at"] == row["first_claimed_at"] == first
+    never_started = submit(store, "team")
+    assert store.cancel("team", never_started)
+    assert store.get("team", never_started)["first_dispatched_at"] is None
+    old_terminal = submit(store, "team")
+    with store._run_connection(old_terminal, tenant="team") as conn:
+        conn.execute("UPDATE runs SET status='cancelled' WHERE id=?", (old_terminal,))
+        assert conn.execute("SELECT COUNT(*) FROM queue_tenant_turn WHERE tenant=?", ("team",)).fetchone()[0] == 0
+
+
+@pytest.mark.integration
 def test_global_admission_atomic_across_concurrent_tenants_and_idempotent_retries(endpoint):
     store = Store(endpoint)
     barrier = threading.Barrier(8)

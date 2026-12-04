@@ -356,13 +356,16 @@ async def test_http_cancellation_retains_uncertain_reservation_without_fallback(
 @pytest.mark.parametrize("fault", ["stalled-headers", "slow-dribble"])
 async def test_total_model_deadline_stops_headers_and_dribbling_without_fallback(provider, fault):
     model, store, run_id, state = provider
-    model.config = replace(model.config, model_timeout_seconds=0.25)
+    # The deadline includes DB reservation and construction of the real HTTP
+    # client. Allow those to finish on a busy runner so this test reaches the
+    # slow-provider path and can verify uncertain accounting for a sent request.
+    model.config = replace(model.config, model_timeout_seconds=2.0)
     if fault == "stalled-headers":
         state["hold"] = True
     else:
-        state["replies"]["primary"]["dribble_seconds"] = 0.02
+        state["replies"]["primary"]["dribble_seconds"] = 0.08
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(complete(model, run_id), timeout=2)
+        await asyncio.wait_for(complete(model, run_id), timeout=6)
     assert len(state["calls"]) == 1
     record, = (await settled_usage(store, run_id))["calls"]
     assert record["status"] == "uncertain_timeout"

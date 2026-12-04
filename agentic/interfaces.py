@@ -87,7 +87,7 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
         run = await run_sync(store.get, tenant, run_id)
         if run is None:
             raise HTTPException(404, "Workflow not found")
-        resource = {"tenant": tenant, "namespace": run["specification"]["memory_namespace"]}
+        resource = {"tenant": tenant, "namespace": run["specification"].get("memory_namespace", "default")}
         principal = await run_sync(authenticator.authenticate, request.headers.get("authorization"))
         authenticator.require(principal, "workflow:read", resource)
 

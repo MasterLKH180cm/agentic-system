@@ -148,12 +148,14 @@ def reconcile(fixture, audit, offers, keys, enforce, wall_start):
     require({(i, label, state) for i, label, state, _ in persisted} == expected, "Durable admission/terminal ledger mismatch")
     updated = {i: datetime.fromisoformat(stamp) for i, _, _, stamp in persisted}
     progress = Counter()
+    progress_by_group = Counter()
     rows = []
     for row in accepted:
         job = row["tenant"], row["class"], keys[row["tenant"]], row["id"], row["label"]
         rows.append(trace(fixture, job, enforce))
         if (updated[row["id"]] - wall_start).total_seconds() < DURATION:
             progress[row["tenant"]] += 1
+            progress_by_group[row["tenant"] + "/" + row["class"]] += 1
     require(all(progress[t] for t in keys), "A tenant made no progress during ongoing arrivals")
     counts = {}
     for t in keys:
@@ -161,6 +163,7 @@ def reconcile(fixture, audit, offers, keys, enforce, wall_start):
             group = [r for r in offers if r["tenant"] == t and r["class"] == cls]
             by_outcome = Counter(r["outcome"] for r in group)
             require(by_outcome["accepted"] > 0, f"No completed {t}/{cls} workflow")
+            require(progress_by_group[t + "/" + cls] > 0, f"No completed {t}/{cls} during ongoing arrivals")
             counts[t + "/" + cls] = {"offered": len(group), "completed": by_outcome["accepted"],
                                       "tenant_full": by_outcome["tenant_full"], "global_full": by_outcome["global_full"],
                                       "cancelled": 0}
@@ -170,6 +173,7 @@ def reconcile(fixture, audit, offers, keys, enforce, wall_start):
     result = fixture.finish(retried["id"], token=keys[retry["tenant"]])
     require(result["status"] == "completed", "Post-drain re-admission did not complete")
     return {"admission_by_group": counts, "completed_during_arrivals": dict(progress), "offered": len(offers),
+            "completed_during_arrivals_by_group": dict(progress_by_group),
             "accepted_and_verified": len(accepted), "rejected": len(rejected), "unaccounted_jobs": 0,
             "unexpected_errors": 0, "post_drain_readmission_completed": True, "groups": grouped_percentiles(rows),
             "sample_columns": ["job", "queue_ms", "completion_ms"],

@@ -412,8 +412,8 @@ def run_queue_ux(page, services, report):
         page.locator("#mode").select_option("dag")
         queued = submit(page, "Calculate 5 + 7")
         require(page.url.endswith("#workflow=" + queued), "Accepted job missing from the browser address")
-        refresh(page, queued, "queued")
         expect(page.locator("#queue-stage")).to_contain_text("Queued")
+        require(displayed_result(page) == {"id": queued, "duplicate": False}, "Status read replaced the submission receipt")
         expect(page.locator("#queue-wait")).to_contain_text("Initial queue wait")
         page.reload()
         expect(page.locator("#run")).to_have_value(queued)
@@ -451,6 +451,14 @@ def run_queue_ux(page, services, report):
         await_terminal_stream(page, queued)
         expect(page.locator("#cancel")).to_be_disabled()
         require(services.state(queued)["queue"]["first_dispatched_at"] is None, "Cancelled job unexpectedly executed")
+
+        page.route("**/workflows/*", lambda route: route.abort("connectionreset"), times=1)
+        later = submit(page, "Calculate 10 + 20")
+        expect(page.locator("#queue-stage")).to_contain_text("Workflow accepted. Status unavailable")
+        require(displayed_result(page) == {"id": later, "duplicate": False}, "Failed status read invalidated the receipt")
+        refresh(page, later, "queued")
+        page.locator("#cancel").click()
+        expect(page.locator("#queue-stage")).to_contain_text("Cancelled")
         report["checks"].append({"id": "queue_status_resume_and_cancel", "passed": True,
                                  "reconnected_with_cursor": True, "cancelled_before_dispatch": True})
     finally:

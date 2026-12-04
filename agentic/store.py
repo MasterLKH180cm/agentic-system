@@ -19,7 +19,7 @@ import uuid
 
 from agentic.schemas import NAME_PATTERN, WorkflowIn
 from agentic.admission import safe_metadata
-from agentic.queue import TERMINAL, join_rotation, leave_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
+from agentic.queue import TERMINAL, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
 
 
 class BudgetExceeded(ValueError):
@@ -152,7 +152,7 @@ class Store:
                 conn.execute("UPDATE steps SET ordinal=rowid")
             if "deadline_at" not in step_columns:
                 conn.execute("ALTER TABLE steps ADD COLUMN deadline_at REAL")
-            migrate_queue(conn, run_columns)
+            migrate_queue(conn, run_columns, self.is_postgres)
             if self.is_postgres:
                 from agentic.postgres import migrate_accounting
                 migrate_accounting(conn)
@@ -202,8 +202,9 @@ class Store:
             (stamp(), tenant, run_id, step_id, kind, json.dumps(data)),
         )
 
-    def refresh(self, conn, run_id: str) -> None:
-        row = conn.execute("SELECT status,tenant,queue_class FROM runs WHERE id=?", (run_id,)).fetchone()
+    @staticmethod
+    def refresh(conn, run_id: str) -> None:
+        row = conn.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
         if not row or row["status"] in {"cancelled", "completed", "failed"}:
             return
         states = [
@@ -222,8 +223,6 @@ class Store:
         conn.execute(
             "UPDATE runs SET status=?,updated_at=? WHERE id=?", (status, stamp(), run_id)
         )
-        if status in {"completed", "failed"}:
-            leave_rotation(conn, row["tenant"], row["queue_class"], postgres=self.is_postgres)
 
     def submit(
         self, tenant: str, data: WorkflowIn, *, specification: dict | None = None,
@@ -257,7 +256,7 @@ class Store:
             total = conn.execute(f"SELECT COUNT(*) FROM runs WHERE status NOT IN {TERMINAL}").fetchone()[0]
             if total >= max_global_queued_runs:
                 raise QueueFull("Workflow queue is full")
-            join_rotation(conn, tenant, lane)
+            join_rotation(conn, tenant, lane if self.interactive_reserved_slots else "*")
             created = stamp()
             conn.execute(
                 "INSERT INTO runs(id,tenant,goal,status,idempotency_key,request_hash,"
@@ -340,7 +339,7 @@ class Store:
                     return None
                 job = self._claim_locked(conn, clock, row["id"])
                 if job is not None:
-                    record_dispatch(conn, row, state, self.interactive_burst)
+                    record_dispatch(conn, row, state, self.interactive_burst, self.interactive_reserved_slots)
                     return job
 
     def _claim_locked(self, conn, clock: float, run_id: str) -> dict | None:
@@ -542,14 +541,12 @@ class Store:
         with self._run_connection(run_id, tenant=tenant) as conn:
             cur = conn.execute(
                 "UPDATE runs SET status='cancelled',updated_at=? "
-                "WHERE tenant=? AND id=? AND status NOT IN ('completed','failed','cancelled') RETURNING queue_class",
+                "WHERE tenant=? AND id=? AND status NOT IN ('completed','failed','cancelled')",
                 (stamp(), tenant, run_id),
             )
-            row = cur.fetchone()
-            if row:
-                leave_rotation(conn, tenant, row["queue_class"], postgres=self.is_postgres)
+            if cur.rowcount:
                 self.event(conn, tenant, run_id, None, "cancelled", {})
-            return row is not None
+            return cur.rowcount > 0
 
     @staticmethod
     def fingerprint(data: WorkflowIn) -> str:
