@@ -150,7 +150,7 @@ JSON
 }
 ```
 
-**入庫與審批。** 在 UI 選 `warehouse_record_movement`，填入下列 arguments，以 requester 送出後，由 approver 核對儲位、SKU 和單位數。執行完成後用 `warehouse_stock_balance` 查相同 SKU／儲位；若原庫存為 0，結存應為 10。
+**入庫與審批。** 在 UI 選 `warehouse_record_movement`，填入下列 arguments，以 requester 送出後，將回傳的 **Workflow ID** 交給核准者。核准者用自己的憑證開啟 **Inspect a workflow**，填入 ID 並按 **Refresh status**，核對工具名稱、儲位、SKU 和數量。在 **Approval step ID** 選取或輸入顯示為待核准的步驟（Dashboard 送出的單一工具為 `execute`），再按 **Approve step** 或 **Reject step**。執行完成後用 `warehouse_stock_balance` 查相同 SKU／儲位；若原庫存為 0，結存應為 10。
 
 ```json
 {"sku":"PAPER-A4","location":"MAIN","movement":"receipt","quantity":10}

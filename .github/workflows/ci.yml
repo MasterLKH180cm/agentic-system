@@ -207,11 +207,18 @@ jobs:
           if-no-files-found: error
       - name: Business tools through actual Agent, RAG, worker and stdio clients
         run: python tests/e2e_business_tools.py --report reports/testing/business-mcp.json
+      - name: Run business workflows with concurrent clients and retries
+        run: python tests/e2e_business_load.py --report reports/testing/business-workflow-load.json
+      - name: Reconcile the journal under concurrent readers and writers
+        run: python scripts/stress_business_journal.py --output reports/testing/business-journal-stress.json
+      - name: Verify first-use tasks with a real stdio client
+        run: python tests/e2e_business_uat.py --client personal --report reports/testing/business-personal-uat.json
       - name: Publish business MCP workflow evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: business-mcp-workflow-evidence
-          path: reports/testing/business-mcp.json
+          path: reports/testing/business-*.json
           if-no-files-found: error
       - name: Real process-loss, cancellation, retry and SSE recovery
         run: python tests/e2e_resilience.py --report reports/testing/resilience-sqlite.json
@@ -695,6 +702,10 @@ jobs:
         run: >-
           python tests/e2e_mcp_browser.py --report reports/testing/mcp-browser.json
           --artifacts reports/testing/mcp-browser-artifacts
+      - name: Verify first-use dashboard tasks with real requester and approver sessions
+        run: >-
+          python tests/e2e_business_uat.py --client dashboard --report reports/testing/business-dashboard-uat.json
+          --artifacts reports/testing/business-uat-screenshots
       - name: Publish browser outcomes and screenshots
         # MCP uses the same real API/worker/Chromium gate and artifact policy.
         uses: actions/upload-artifact@v4

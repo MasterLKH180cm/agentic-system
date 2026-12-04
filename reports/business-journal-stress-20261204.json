@@ -1,0 +1,187 @@
+{
+  "started_at_utc": "2026-12-04T09:24:43.515581+00:00",
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "architecture": "x86_64",
+    "sqlite": "3.53.1",
+    "mcp_sdk": "1.30.0",
+    "cpu_affinity_count": 9,
+    "journal_sha256": "f8528e5f983b016f915f7b45c78ef797e90bcad8f528c0aeefad40673dd1e2eb",
+    "harness_sha256": "f98da03e0efe0570d8fd551bc05b25487ca5b9c4c5208c2f20cd8b301d899dca"
+  },
+  "seed": 7919,
+  "tenants": [
+    "north",
+    "south"
+  ],
+  "scope": "Synthetic, single-host, temporary on-disk SQLite file shared by spawned processes. Real tool functions and SDK request metadata. Excludes MCP transport, API and external systems.",
+  "measurement": "Shared host without CPU or I/O isolation. Nearest-rank percentiles include context construction and the tool call, excluding queue wait. Wall time includes queueing, IPC and phase barriers, excluding process startup, shutdown and final audit.",
+  "acceptance": "Exact state and output checks determine pass/fail. No speed threshold.",
+  "profiles": [
+    {
+      "workers": 1,
+      "worker_processes_observed": 1,
+      "orders_per_tenant": 48,
+      "logical_operations_planned": 770,
+      "logical_operations_completed": 770,
+      "logical_writes": 482,
+      "logical_reads": 288,
+      "attempts": 1252,
+      "successful_attempts": 1252,
+      "duplicate_write_attempts_planned": 482,
+      "attempts_by_tool": {
+        "erp_create_purchase_request": 192,
+        "erp_purchase_request_status": 192,
+        "erp_update_purchase_status": 384,
+        "warehouse_record_movement": 388,
+        "warehouse_stock_balance": 96
+      },
+      "errors_by_type_and_message": {},
+      "incorrect_responses": {},
+      "elapsed_seconds": 0.31271,
+      "attempts_per_second": 4003.71,
+      "attempt_latency_ms": {
+        "p50": 0.177,
+        "p95": 0.283,
+        "p99": 0.36,
+        "max": 0.736
+      },
+      "observed_journal": {
+        "stock_rows_exact": true,
+        "purchase_rows_exact": true,
+        "receipts_match_returned_results": true,
+        "sqlite_integrity_ok": true,
+        "stock_by_tenant": {
+          "north": 384,
+          "south": 433
+        },
+        "purchase_status_counts": {
+          "cancelled": 24,
+          "received": 72
+        },
+        "durable_receipt_count": 482
+      },
+      "checks": {
+        "planned_workload_delivered": true,
+        "every_attempt_succeeded": true,
+        "every_response_correct": true,
+        "all_workers_ran_calls": true,
+        "all_logical_reads_and_writes_completed": true,
+        "exactly_one_durable_receipt_per_logical_write": true,
+        "final_inventory_purchase_and_integrity": true
+      },
+      "passed": true
+    },
+    {
+      "workers": 4,
+      "worker_processes_observed": 4,
+      "orders_per_tenant": 48,
+      "logical_operations_planned": 770,
+      "logical_operations_completed": 770,
+      "logical_writes": 482,
+      "logical_reads": 288,
+      "attempts": 1252,
+      "successful_attempts": 1252,
+      "duplicate_write_attempts_planned": 482,
+      "attempts_by_tool": {
+        "erp_create_purchase_request": 192,
+        "erp_purchase_request_status": 192,
+        "erp_update_purchase_status": 384,
+        "warehouse_record_movement": 388,
+        "warehouse_stock_balance": 96
+      },
+      "errors_by_type_and_message": {},
+      "incorrect_responses": {},
+      "elapsed_seconds": 0.368067,
+      "attempts_per_second": 3401.55,
+      "attempt_latency_ms": {
+        "p50": 0.185,
+        "p95": 3.394,
+        "p99": 18.596,
+        "max": 104.864
+      },
+      "observed_journal": {
+        "stock_rows_exact": true,
+        "purchase_rows_exact": true,
+        "receipts_match_returned_results": true,
+        "sqlite_integrity_ok": true,
+        "stock_by_tenant": {
+          "north": 384,
+          "south": 433
+        },
+        "purchase_status_counts": {
+          "cancelled": 24,
+          "received": 72
+        },
+        "durable_receipt_count": 482
+      },
+      "checks": {
+        "planned_workload_delivered": true,
+        "every_attempt_succeeded": true,
+        "every_response_correct": true,
+        "all_workers_ran_calls": true,
+        "all_logical_reads_and_writes_completed": true,
+        "exactly_one_durable_receipt_per_logical_write": true,
+        "final_inventory_purchase_and_integrity": true
+      },
+      "passed": true
+    },
+    {
+      "workers": 8,
+      "worker_processes_observed": 8,
+      "orders_per_tenant": 48,
+      "logical_operations_planned": 770,
+      "logical_operations_completed": 770,
+      "logical_writes": 482,
+      "logical_reads": 288,
+      "attempts": 1252,
+      "successful_attempts": 1252,
+      "duplicate_write_attempts_planned": 482,
+      "attempts_by_tool": {
+        "erp_create_purchase_request": 192,
+        "erp_purchase_request_status": 192,
+        "erp_update_purchase_status": 384,
+        "warehouse_record_movement": 388,
+        "warehouse_stock_balance": 96
+      },
+      "errors_by_type_and_message": {},
+      "incorrect_responses": {},
+      "elapsed_seconds": 0.400957,
+      "attempts_per_second": 3122.53,
+      "attempt_latency_ms": {
+        "p50": 0.207,
+        "p95": 8.566,
+        "p99": 34.189,
+        "max": 82.164
+      },
+      "observed_journal": {
+        "stock_rows_exact": true,
+        "purchase_rows_exact": true,
+        "receipts_match_returned_results": true,
+        "sqlite_integrity_ok": true,
+        "stock_by_tenant": {
+          "north": 384,
+          "south": 433
+        },
+        "purchase_status_counts": {
+          "cancelled": 24,
+          "received": 72
+        },
+        "durable_receipt_count": 482
+      },
+      "checks": {
+        "planned_workload_delivered": true,
+        "every_attempt_succeeded": true,
+        "every_response_correct": true,
+        "all_workers_ran_calls": true,
+        "all_logical_reads_and_writes_completed": true,
+        "exactly_one_durable_receipt_per_logical_write": true,
+        "final_inventory_purchase_and_integrity": true
+      },
+      "passed": true
+    }
+  ],
+  "passed": true,
+  "finished_at_utc": "2026-12-04T09:24:46.332352+00:00"
+}

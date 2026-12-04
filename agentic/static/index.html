@@ -12,7 +12,7 @@
 <p class="muted" id="tool-help" role="status"></p><details><summary>Argument schema</summary><pre id="tool-schema"></pre></details>
 <label for="tool-args">Arguments (JSON)</label><textarea id="tool-args" maxlength="16384" spellcheck="false">{}</textarea></div>
 <div><button id="submit">Submit workflow</button></div></section>
-<section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><label for="step">Approval step ID</label><input id="step" placeholder="publish"><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
+<section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><label for="step">Approval step ID</label><input id="step" list="pending-steps" aria-describedby="approval-help"><datalist id="pending-steps"></datalist><p id="approval-help" class="muted" aria-live="polite">Refresh status to see the steps awaiting approval.</p><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
 <section id="mcp-management" aria-labelledby="mcp-heading">
 <h2 id="mcp-heading">MCP connections &amp; permissions</h2>
 <p class="muted mcp-help">Connect to operator-approved MCP services, discover their tools, and grant access to specific identities. Connection management and tool execution use separate permissions.</p>
@@ -91,6 +91,8 @@
     stopFollowing();
     for (const [id, owner] of actions) releaseAction(id, owner);
     state.cursor = '';
+    byId('pending-steps').replaceChildren();
+    byId('approval-help').textContent = 'Refresh status to see the steps awaiting approval.';
     byId('events').textContent = '';
     byId('result').textContent = 'No workflow loaded.';
     byId('notice').textContent = '';
@@ -194,7 +196,14 @@
   }
 
   function showResult(owner, result) {
-    if (isCurrent(owner)) byId('result').textContent = JSON.stringify(result, null, 2);
+    if (!isCurrent(owner)) return;
+    byId('result').textContent = JSON.stringify(result, null, 2);
+    if (Array.isArray(result.steps)) {
+      const pending = result.steps.filter(row => row.status === 'waiting_approval').map(row => row.id);
+      byId('pending-steps').replaceChildren(...pending.map(id => new Option(id, id)));
+      byId('approval-help').textContent = pending.length ?
+        'Awaiting approval: ' + pending.join(', ') : 'No steps currently await approval.';
+    }
   }
 
   function action(id, handler) {
@@ -217,6 +226,7 @@
   action('submit', async owner => {
     resetView();
     byId('run').value = '';
+    byId('step').value = '';
     Object.assign(owner, context());
     actions.set('submit', owner);
     byId('submit').disabled = true;
@@ -358,7 +368,10 @@
   showToolPanel();
   byId('token').addEventListener('input', resetTools);
 
-  byId('run').addEventListener('input', resetView);
+  byId('run').addEventListener('input', () => {
+    byId('step').value = '';
+    resetView();
+  });
   byId('goal').addEventListener('input', clearChangedSubmission);
   byId('mode').addEventListener('change', clearChangedSubmission);
   byId('token').addEventListener('input', () => {

@@ -1,0 +1,80 @@
+[
+  {
+    "role": "Office coordinator", "domain": "office", "tool": "calendar_find_slots",
+    "task": "Find the first 30-minute meeting slot on each side of a busy hour.",
+    "input": {"day_utc": "2026-12-04", "working_window": {"start_minute": 480, "end_minute": 660}, "busy": [{"start_minute": 530, "end_minute": 590}], "duration_minutes": 30},
+    "expect": {"slots": [{"start_minute": 480, "end_minute": 510}, {"start_minute": 590, "end_minute": 620}]}
+  },
+  {
+    "role": "Document controller", "domain": "documents", "tool": "compare_document_versions",
+    "task": "Check exactly which delivery instruction changed.",
+    "input": {"previous": "交期\n週一送至台北。\n", "revised": "交期\n週五送至台北。\n"},
+    "expect": {"changes": [{"change": "replace", "previous_range": [1, 2], "revised_range": [1, 2], "old_text": "週一送至台北。\n", "new_text": "週五送至台北。\n"}]}
+  },
+  {
+    "role": "Administrative coordinator", "domain": "administration", "tool": "approval_readiness",
+    "task": "Identify the remaining reviewer after the department head has signed.",
+    "input": {"request_id": "CAP-18", "required_roles": ["主管", "財務"], "reviews": [{"role": "主管", "decision": "approved"}]},
+    "expect": {"checklist_status": "awaiting_review", "pending_roles": ["財務"], "rejected_roles": []}
+  },
+  {
+    "role": "HR coordinator", "domain": "hr", "tool": "onboarding_schedule",
+    "task": "Schedule equipment handoff three calendar days before January 2.",
+    "input": {"start_date": "2027-01-02", "milestones": [{"task": "備妥設備", "owner": "IT", "offset_days": -3}]},
+    "expect": {"schedule": [{"due_date": "2026-12-30", "task": "備妥設備", "owner": "IT"}]}
+  },
+  {
+    "role": "Release engineer", "domain": "software", "tool": "acceptance_coverage",
+    "task": "Decide whether the release can proceed with one failed and one untested requirement.",
+    "input": {"requirements": ["R-1", "R-2"], "evidence": [{"requirement": "R-1", "test_id": "T1", "outcome": "passed"}, {"requirement": "R-1", "test_id": "T2", "outcome": "failed"}]},
+    "expect": {"all_passed": false, "requirements": [{"requirement": "R-1", "status": "failed", "tests": {"T1": "passed", "T2": "failed"}}, {"requirement": "R-2", "status": "uncovered", "tests": {}}]}
+  },
+  {
+    "role": "Contract administrator", "domain": "legal", "tool": "contract_deadlines",
+    "task": "Flag an overdue notice while retaining its clause and owner.",
+    "input": {"as_of": "2026-12-04", "obligations": [{"clause": "7(b)", "obligation": "提交驗收通知", "owner": "採購", "due_date": "2026-12-02", "complete": false}]},
+    "expect": {"overdue_count": 1, "obligations": [{"clause": "7(b)", "obligation": "提交驗收通知", "owner": "採購", "due_date": "2026-12-02", "days_to_due": -2, "status": "overdue"}]}
+  },
+  {
+    "role": "Service desk supervisor", "domain": "service", "tool": "service_queue",
+    "task": "Prioritize a critical ticket due today while keeping an overdue low-priority ticket visible.",
+    "input": {"as_of": "2026-12-04", "tickets": [{"ticket_id": "INC-1", "urgency": "low", "target_date": "2026-12-03", "owner": "Sam"}, {"ticket_id": "INC-2", "urgency": "critical", "target_date": "2026-12-04", "owner": "Sam"}]},
+    "expect": {"queue": [{"ticket_id": "INC-2", "urgency": "critical", "target_date": "2026-12-04", "owner": "Sam", "overdue": false}, {"ticket_id": "INC-1", "urgency": "low", "target_date": "2026-12-03", "owner": "Sam", "overdue": true}], "load_by_owner": {"Sam": 2}}
+  },
+  {
+    "role": "Accounts payable clerk", "domain": "accounting", "tool": "calculate_invoice_totals",
+    "task": "Check three USD 25.00 items with a 10% discount and 5% tax.",
+    "input": {"currency": "USD", "lines": [{"description": "Desk mat", "quantity": 3, "unit_price_minor": 2500, "discount_bps": 1000, "tax_bps": 500}]},
+    "expect": {"currency": "USD", "subtotal_minor": 7500, "discount_minor": 750, "net_minor": 6750, "tax_minor": 338, "total_minor": 7088}
+  },
+  {
+    "role": "Buyer", "domain": "procurement", "tool": "compare_supplier_offers",
+    "task": "Choose the cheapest delivered offer for five units, accounting for pack size.",
+    "input": {"currency": "USD", "required_units": 5, "offers": [{"supplier": "A", "unit_price_minor": 100, "freight_minor": 10, "pack_size": 6}, {"supplier": "B", "unit_price_minor": 110, "freight_minor": 25}]},
+    "expect": {"offers": [{"supplier": "B", "order_units": 5, "extra_units": 0, "total_minor": 575}, {"supplier": "A", "order_units": 6, "extra_units": 1, "total_minor": 610}]}
+  },
+  {
+    "role": "Inventory planner", "domain": "warehouse", "tool": "plan_stock_reorder",
+    "task": "Cover three days of demand, taking reservations and pack size into account.",
+    "input": {"sku": "LAMP", "on_hand": 9, "reserved": 4, "incoming": 1, "daily_demand": 4, "lead_days": 3, "safety_stock": 2, "pack_size": 3},
+    "expect": {"inventory_position": 6, "target_stock": 14, "shortfall": 8, "order_quantity": 9, "packs": 3}
+  },
+  {
+    "role": "Dispatch planner", "domain": "logistics", "tool": "allocate_order_stock",
+    "task": "Split seven units between two orders by due date and identify the backorder.",
+    "input": {"sku": "PAPER", "available_units": 7, "orders": [{"order_id": "SO-B", "due_date": "2026-12-05", "requested_units": 5}, {"order_id": "SO-A", "due_date": "2026-12-04", "requested_units": 3}]},
+    "expect": {"available_after": 0, "allocations": [{"order_id": "SO-A", "due_date": "2026-12-04", "allocated_units": 3, "backorder_units": 0}, {"order_id": "SO-B", "due_date": "2026-12-05", "allocated_units": 4, "backorder_units": 1}]}
+  },
+  {
+    "role": "Production planner", "domain": "erp", "tool": "plan_material_requirements",
+    "task": "Prepare four kits using a whole-pack order for bolts.",
+    "input": {"parent_sku": "KIT", "planned_units": 4, "components": [{"sku": "BOLT", "units_per_parent": 3, "available": 5, "incoming": 1, "pack_size": 4}]},
+    "expect": {"components": [{"sku": "BOLT", "gross_units": 12, "short_units": 6, "order_units": 8}]}
+  },
+  {
+    "role": "Sales operations analyst", "domain": "sales", "tool": "forecast_sales_pipeline",
+    "task": "Project the weighted value of two equal sales opportunities at 25% and 60%.",
+    "input": {"currency": "USD", "opportunities": [{"deal_id": "A", "stage": "Quote", "amount_minor": 10000, "probability_bps": 2500}, {"deal_id": "B", "stage": "Quote", "amount_minor": 10000, "probability_bps": 6000}]},
+    "expect": {"gross_minor": 20000, "weighted_minor": 8500}
+  }
+]

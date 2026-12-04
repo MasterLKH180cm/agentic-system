@@ -46,6 +46,7 @@ stay local unless explicitly configured otherwise.
 - [MCP clients](#mcp-clients)
 - [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
 - [Business tools setup and workflows / 企業工作用 MCP 工具](docs/BUSINESS_TOOLS.md)
+- [企業 MCP 驗收結果、壓測與資安分析](docs/BUSINESS_ACCEPTANCE.md)
 - [Validation and limits](#validation-and-limits)
 - [2026-12-02 regression and measured MCP optimization](docs/OPTIMIZATION_20261202.md)
 
@@ -1326,7 +1327,8 @@ configuration examples. Prepare this repository with `uv sync --locked --extra m
 (include other extras you want to retain), and register
 `uv run --directory /ABSOLUTE/PATH/TO/agentic-system --no-sync python -m agentic.mcp_server`
 with `AGENT_URL` and `AGENT_API_KEY`. Replace the sample repository path so the
-client uses the prepared environment independently of its working directory.
+client uses the prepared environment independently of its working directory. Set
+`AGENT_URL` to an HTTPS endpoint for a remote service. Loopback HTTP is supported for local development.
 
 The bridge exposes `start_research_workflow`, `get_workflow_status`, and
 `get_workflow_events` according to the credential's capabilities. Add the

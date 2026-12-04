@@ -1,0 +1,29 @@
+{
+  "schema_version": "business-workflow-burst-v1",
+  "passed": true,
+  "clients": 8,
+  "worker_processes": 2,
+  "transport": "loopback HTTP and stdio",
+  "storage": "SQLite",
+  "submitted_http_requests": 24,
+  "distinct_workflows": 12,
+  "verified_completed": 12,
+  "http_errors": 0,
+  "workflow_errors": 0,
+  "submit_latency_ms": {
+    "p50": 42.14,
+    "p95": 85.38,
+    "p99": 136.15,
+    "p100": 136.15
+  },
+  "first_submission_to_observed_completion_ms": {
+    "p50": 2123.22,
+    "p95": 3383.91,
+    "p99": 3383.91,
+    "p100": 3383.91
+  },
+  "submission_to_last_observed_completion_s": 3.505,
+  "completed_workflows_per_second": 3.42,
+  "cleanup_verified": true,
+  "measured_at": "2026-12-04T09:19:06.677727+00:00"
+}

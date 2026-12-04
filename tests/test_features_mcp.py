@@ -1,13 +1,13 @@
 """Real MCP registration/calls against an authenticated local HTTP fixture."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from mcp.server.fastmcp.exceptions import ToolError
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 
-from agentic.features import FeatureDisabled, Features
 from agentic import mcp_server
+from agentic.features import FeatureDisabled, Features
 
 pytestmark = pytest.mark.integration
 
@@ -155,3 +155,36 @@ async def test_business_bridge_submits_explicit_steps_and_rechecks_feature(bridg
         await server.call_tool("list_my_tools", {})
     older = mcp_server.create_server(Features(), business=True)
     assert "submit_tool_workflow" not in {t.name for t in await older.list_tools()}
+
+
+@pytest.mark.parametrize("url", [
+    "http://agent.example.test", "ftp://agent.example.test", "https://user:private@agent.example.test",
+    "https://agent.example.test?key=private", "https://agent.example.test/#private",
+    "http://[::ffff:127.0.0.1]:8001", "https://agent.example.test:0",
+])
+def test_bridge_rejects_unsuitable_destinations_before_connecting(monkeypatch, url):
+    def unexpected_client(*args, **kwargs):
+        pytest.fail("Invalid AGENT_URL must fail before creating an HTTP client")
+
+    monkeypatch.setattr(mcp_server, "BASE_URL", url)
+    monkeypatch.setattr(mcp_server.httpx, "Client", unexpected_client)
+    with pytest.raises(ValueError, match="AGENT_URL requires HTTPS") as error:
+        mcp_server.create_server(Features(), business=True)
+    assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("url", [
+    "https://agent.example.test/company/api", "http://127.0.0.1:8001", "http://[::1]:8001", "http://localhost:8001",
+])
+def test_bridge_accepts_https_and_local_development_destinations(url):
+    mcp_server._validate_api_url(url)
+
+
+async def test_invalid_business_submission_reports_validation_without_echoing_its_contents(bridge):
+    server = mcp_server.create_server(Features(), business=True)
+    fields = {"connection_id": "company", "tool": "draft_correspondence", "idempotency_key": "draft-1",
+              "arguments": {"paragraphs": ["Quarterly budget draft. " * 450]}}
+    with pytest.raises(ToolError, match="Invalid tool workflow fields or argument size") as raised:
+        await server.call_tool("submit_tool_workflow", fields)
+    assert "Quarterly budget" not in str(raised.value)
+    assert all(call["path"] == "/capabilities" for call in bridge["calls"])
