@@ -19,6 +19,7 @@ import uuid
 
 from agentic.schemas import NAME_PATTERN, WorkflowIn
 from agentic.admission import safe_metadata
+from agentic.queue import TERMINAL, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
 
 
 class BudgetExceeded(ValueError):
@@ -52,6 +53,13 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE UNIQUE INDEX IF NOT EXISTS runs_idempotency
  ON runs(tenant,idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS runs_tenant ON runs(tenant,created_at);
+CREATE TABLE IF NOT EXISTS queue_dispatch (
+ id INTEGER PRIMARY KEY, turn BIGINT NOT NULL, interactive_streak INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS queue_tenant_turn (
+ tenant TEXT NOT NULL, queue_class TEXT NOT NULL, last_turn BIGINT NOT NULL,
+ PRIMARY KEY(tenant,queue_class)
+);
 CREATE TABLE IF NOT EXISTS steps (
  run_id TEXT NOT NULL, id TEXT NOT NULL, tool TEXT NOT NULL,
  args TEXT NOT NULL, depends_on TEXT NOT NULL, status TEXT NOT NULL,
@@ -118,17 +126,20 @@ def stamp() -> str:
 class Store:
     def __init__(
         self, path: str, *, lease_seconds: float = 180, max_attempts: int = 3,
-        step_timeout_seconds: float = 300,
+        step_timeout_seconds: float = 300, interactive_reserved_slots: int = 1, interactive_burst: int = 3,
     ):
         self.path = path
         self.is_postgres = path.startswith(("postgresql://", "postgres://"))
         self.lease_seconds = lease_seconds
         self.max_attempts = max_attempts
         self.step_timeout_seconds = step_timeout_seconds
+        self.interactive_reserved_slots = interactive_reserved_slots
+        self.interactive_burst = interactive_burst
         if path != ":memory:" and not self.is_postgres:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            conn.execute("BEGIN IMMEDIATE")
             # Additive migration preserves v0.1 runs and their original step order.
             run_columns = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
             step_columns = {r[1] for r in conn.execute("PRAGMA table_info(steps)")}
@@ -141,6 +152,7 @@ class Store:
                 conn.execute("UPDATE steps SET ordinal=rowid")
             if "deadline_at" not in step_columns:
                 conn.execute("ALTER TABLE steps ADD COLUMN deadline_at REAL")
+            migrate_queue(conn, run_columns, self.is_postgres)
             if self.is_postgres:
                 from agentic.postgres import migrate_accounting
                 migrate_accounting(conn)
@@ -214,7 +226,7 @@ class Store:
 
     def submit(
         self, tenant: str, data: WorkflowIn, *, specification: dict | None = None,
-        request_hash: str | None = None, max_queued_runs: int = 100,
+        request_hash: str | None = None, max_queued_runs: int = 100, max_global_queued_runs: int = 1000,
     ) -> dict:
         assert data.steps is not None
         payload = json.dumps(
@@ -223,7 +235,7 @@ class Store:
         )
         signature = request_hash or hashlib.sha256(payload.encode()).hexdigest()
         run_id = str(uuid.uuid4())
-        created = stamp()
+        lane = workflow_class(data.steps)
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if data.idempotency_key:
@@ -241,11 +253,16 @@ class Store:
             ).fetchone()[0]
             if queued >= max_queued_runs:
                 raise QueueFull("Tenant workflow queue is full")
+            total = conn.execute(f"SELECT COUNT(*) FROM runs WHERE status NOT IN {TERMINAL}").fetchone()[0]
+            if total >= max_global_queued_runs:
+                raise QueueFull("Workflow queue is full")
+            join_rotation(conn, tenant, lane if self.interactive_reserved_slots else "*")
+            created = stamp()
             conn.execute(
                 "INSERT INTO runs(id,tenant,goal,status,idempotency_key,request_hash,"
-                "created_at,updated_at,specification) VALUES(?,?,?,?,?,?,?,?,?)",
+                "created_at,updated_at,specification,queue_class) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (run_id, tenant, data.goal, "queued", data.idempotency_key,
-                 signature, created, created, json.dumps(specification or {})),
+                 signature, created, created, json.dumps(specification or {}), lane),
             )
             for ordinal, step in enumerate(data.steps):
                 conn.execute(
@@ -290,7 +307,7 @@ class Store:
         with self.connect(read_only=True) as conn:
             return [
                 dict(row) for row in conn.execute(
-                    "SELECT id,goal,status,created_at,updated_at FROM runs "
+                    "SELECT id,goal,status,created_at,updated_at,queue_class,first_claimed_at,first_dispatched_at FROM runs "
                     "WHERE tenant=? ORDER BY created_at DESC LIMIT ?", (tenant, limit)
                 )
             ]
@@ -307,45 +324,32 @@ class Store:
             ]
 
     def claim(self) -> dict | None:
-        if self.is_postgres:
-            return self._claim_postgres()
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return self._claim_locked(conn, time.time())
-
-    def _claim_postgres(self) -> dict | None:
-        # A run lock coordinates claims with cancellation, completion and budgets.
-        # Dependency checks in SQL avoid scanning every blocked pending step. Each
-        # housekeeping-only transaction commits before selecting another run.
+        # Commit approval/deadline housekeeping before selecting another run.
         while True:
             with self.connect(serialized=False) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                state = lock_dispatch(conn, self.is_postgres)
+                if state is None:
+                    return None
+                # Read the lease clock after acquiring the fleet-wide turn lock.
                 clock = time.time()
-                row = conn.execute(
-                    "SELECT r.id FROM runs r WHERE r.status NOT IN ('completed','cancelled','failed') "
-                    "AND EXISTS (SELECT 1 FROM steps s WHERE s.run_id=r.id AND ("
-                    "(s.status='leased' AND s.lease_until<?) OR "
-                    "(s.status='pending' AND s.available_at<=? AND ("
-                    "(s.deadline_at IS NOT NULL AND s.deadline_at<=?) OR NOT EXISTS ("
-                    "SELECT 1 FROM jsonb_array_elements_text(s.depends_on::jsonb) AS dep(id) "
-                    "LEFT JOIN steps d ON d.run_id=s.run_id AND d.id=dep.id "
-                    "WHERE d.status IS DISTINCT FROM 'completed'))))) "
-                    "ORDER BY r.created_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
-                    (clock, clock, clock),
-                ).fetchone()
+                row = select_run(conn, clock, state=state, postgres=self.is_postgres,
+                                 reserved=self.interactive_reserved_slots, burst=self.interactive_burst)
                 if row is None:
                     return None
                 job = self._claim_locked(conn, clock, row["id"])
-            if job is not None:
-                return job
+                if job is not None:
+                    record_dispatch(conn, row, state, self.interactive_burst, self.interactive_reserved_slots)
+                    return job
 
-    def _claim_locked(self, conn, clock: float, run_id: str | None = None) -> dict | None:
+    def _claim_locked(self, conn, clock: float, run_id: str) -> dict | None:
         expired = conn.execute(
             "SELECT s.run_id,s.id,s.attempts,r.tenant FROM steps s "
             "JOIN runs r ON r.id=s.run_id "
             "WHERE s.status='leased' AND s.lease_until<? "
             "AND r.status NOT IN ('cancelled','failed','completed')"
-            + (" AND s.run_id=?" if run_id is not None else ""),
-            (clock, run_id) if run_id is not None else (clock,),
+            " AND s.run_id=?",
+            (clock, run_id),
         ).fetchall()
         for row in expired:
             exhausted = row["attempts"] >= self.max_attempts
@@ -359,12 +363,12 @@ class Store:
                        "lease_exhausted" if exhausted else "lease_expired", {})
             self.refresh(conn, row["run_id"])
         rows = conn.execute(
-            "SELECT s.*,r.tenant,r.goal,r.specification FROM steps s JOIN runs r ON r.id=s.run_id "
+            "SELECT s.*,r.tenant,r.goal,r.specification,r.queue_class,r.created_at,r.first_claimed_at "
+            "FROM steps s JOIN runs r ON r.id=s.run_id "
             "WHERE s.status='pending' AND s.available_at<=? "
             "AND r.status NOT IN ('completed','cancelled','failed') "
-            + ("AND s.run_id=? " if run_id is not None else "")
-            + "ORDER BY r.created_at,s.ordinal,s.id",
-            (clock, run_id) if run_id is not None else (clock,)
+            "AND s.run_id=? ORDER BY s.ordinal,s.id",
+            (clock, run_id)
         ).fetchall()
         stopped = set()
         for row in rows:
@@ -394,6 +398,8 @@ class Store:
                     "UPDATE steps SET status='waiting_approval' WHERE run_id=? AND id=?",
                     (row["run_id"], row["id"]),
                 )
+                conn.execute("UPDATE runs SET first_dispatched_at=COALESCE(first_dispatched_at,?) WHERE id=?",
+                             (stamp(), row["run_id"]))
                 self.event(conn, row["tenant"], row["run_id"], row["id"],
                            "approval_requested", {})
                 self.refresh(conn, row["run_id"])
@@ -405,14 +411,20 @@ class Store:
                 "lease_token=?,lease_until=?,deadline_at=? WHERE run_id=? AND id=?",
                 (token, clock + self.lease_seconds, deadline, row["run_id"], row["id"]),
             )
-            conn.execute(
-                "UPDATE runs SET status='running',updated_at=? WHERE id=?",
-                (stamp(), row["run_id"]),
-            )
+            started = stamp()
+            dispatch = conn.execute(
+                "UPDATE runs SET status='running',updated_at=?,first_claimed_at=COALESCE(first_claimed_at,?),"
+                "first_dispatched_at=COALESCE(first_dispatched_at,?) WHERE id=? RETURNING first_dispatched_at",
+                (started, started, started, row["run_id"]),
+            ).fetchone()
+            wait = None
+            if row["first_claimed_at"] is None:
+                wait = queue_wait_seconds(row["created_at"], dispatch["first_dispatched_at"])
+
             self.event(conn, row["tenant"], row["run_id"], row["id"], "started",
                        {"attempt": row["attempts"] + 1})
             return {
-                **dict(row), "lease_token": token,
+                **dict(row), "lease_token": token, "initial_queue_wait_seconds": wait,
                 "depends_on": depends, "args": json.loads(row["args"]),
                 "checkpoint": json.loads(row["checkpoint"]),
                 "specification": json.loads(row["specification"]),

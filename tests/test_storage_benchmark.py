@@ -1,6 +1,7 @@
 """Benchmark statistics reject wrong results and measure validated samples."""
 import importlib.util
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -38,3 +39,11 @@ def test_measurement_counts_every_completed_operation():
     assert result["errors"] == 0 and result["concurrency"] == 3
     assert result["throughput_per_second"] == 12 / result["elapsed_seconds"]
     assert 0 <= result["p50_ms"] <= result["p95_ms"] <= result["p99_ms"]
+
+
+def test_schema_endpoint_preserves_explicit_transport_and_runtime_options():
+    url = "postgresql://bench@db/queue?sslmode=verify-full&application_name=qa&options=-c%20statement_timeout%3D3000"
+    scoped = urlsplit(harness().schema_endpoint(url, "private_schema"))
+    assert scoped.netloc == "bench@db" and scoped.path == "/queue"
+    assert parse_qs(scoped.query) == {"sslmode": ["verify-full"], "application_name": ["qa"],
+                                     "options": ["-c statement_timeout=3000 -c search_path=private_schema"]}

@@ -125,7 +125,8 @@ def test_existing_integer_columns_migrate_without_losing_records_and_repeat_safe
     store = Store(database)
     assert store.usage("legacy-tenant", "legacy-run")["calls"] == [before]
     with store.connect() as connection:
-        assert dict(connection.execute("SELECT * FROM runs WHERE id=?", ("legacy-run",)).fetchone()) == run_before
+        upgraded = dict(connection.execute("SELECT * FROM runs WHERE id=?", ("legacy-run",)).fetchone())
+        assert upgraded == {**run_before, "queue_class": "batch", "first_claimed_at": None, "first_dispatched_at": None}
         assert dict(connection.execute("SELECT * FROM steps WHERE run_id=?", ("legacy-run",)).fetchone()) == step_before
     types = column_types(store, "model_usage")
     assert all(types[column] == "bigint" for column in ACCOUNTING)

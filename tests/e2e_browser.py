@@ -18,7 +18,7 @@ from e2e_support import QUESTION, Services, clean_environment, eventually, requi
 EXPECTED = ["successful_workflow", "evidence_refusal", "unauthorized_access", "approval_separation",
             "stream_view_ownership", "stale_status_response", "stale_submission_response", "credential_lifetime",
             "actionable_request_errors", "ambiguous_submission_retry", "malformed_acknowledgement_retry",
-            "submission_identity_lifetime"]
+            "submission_identity_lifetime", "queue_status_resume_and_cancel"]
 
 
 def browser_eventually(page, check, *, timeout=10, description="browser event"):
@@ -400,6 +400,72 @@ def run_stream_ownership(page, services, report, artifacts):
         raise
 
 
+def run_queue_ux(page, services, report):
+    from playwright.sync_api import expect
+
+    goal = "What is the session timeout while reserving the queue test worker?"
+    hold = services.proxy.fault(goal, hold_requests=1)
+    first = services.submit(goal)
+    try:
+        eventually(lambda: hold.forwarded == 1, description="busy worker before queue observation")
+        page.locator("#token").fill(services.key)
+        page.locator("#mode").select_option("dag")
+        queued = submit(page, "Calculate 5 + 7")
+        require(page.url.endswith("#workflow=" + queued), "Accepted job missing from the browser address")
+        expect(page.locator("#queue-stage")).to_contain_text("Queued")
+        require(displayed_result(page) == {"id": queued, "duplicate": False}, "Status read replaced the submission receipt")
+        expect(page.locator("#queue-wait")).to_contain_text("Initial queue wait")
+        page.reload()
+        expect(page.locator("#run")).to_have_value(queued)
+        expect(page.locator("#token")).to_have_value("")
+        page.locator("#token").fill(services.approver)
+        refresh(page, queued, "queued")
+        expect(page.locator("#cancel")).to_be_disabled()
+        page.locator("#token").fill(services.key)
+        refresh(page, queued, "queued")
+        expect(page.locator("#cancel")).to_be_enabled()
+
+        # Deliver the first real event and close the transport before completion.
+        url = services.agent_url + f"/workflows/{queued}/events/stream"
+        delivered = []
+
+        def cut_stream(route):
+            with services.client.stream("GET", url, headers={"Authorization": "Bearer " + services.key}) as stream:
+                require(stream.status_code == 200, "Could not open the real workflow stream")
+                lines = []
+                for line in stream.iter_lines():
+                    if not line:
+                        break
+                    lines.append(line)
+            cursor = next(line[4:] for line in lines if line.startswith("id: "))
+            delivered.append(cursor)
+            route.fulfill(status=200, content_type="text/event-stream", body="\n".join(lines) + "\n\n")
+
+        page.route(url, cut_stream, times=1)
+        with page.expect_request(lambda req: req.url == url and bool(req.headers.get("last-event-id"))) as resumed:
+            page.locator("#stream").click()
+        require(delivered == [resumed.value.headers.get("last-event-id")], "Automatic reconnection lost its cursor")
+        expect(page.locator("#queue-stage")).to_contain_text("Queued")
+        page.locator("#cancel").click()
+        expect(page.locator("#queue-stage")).to_contain_text("Cancelled")
+        await_terminal_stream(page, queued)
+        expect(page.locator("#cancel")).to_be_disabled()
+        require(services.state(queued)["queue"]["first_dispatched_at"] is None, "Cancelled job unexpectedly executed")
+
+        page.route("**/workflows/*", lambda route: route.abort("connectionreset"), times=1)
+        later = submit(page, "Calculate 10 + 20")
+        expect(page.locator("#queue-stage")).to_contain_text("Workflow accepted. Status unavailable")
+        require(displayed_result(page) == {"id": later, "duplicate": False}, "Failed status read invalidated the receipt")
+        refresh(page, later, "queued")
+        page.locator("#cancel").click()
+        expect(page.locator("#queue-stage")).to_contain_text("Cancelled")
+        report["checks"].append({"id": "queue_status_resume_and_cancel", "passed": True,
+                                 "reconnected_with_cursor": True, "cancelled_before_dispatch": True})
+    finally:
+        hold.release.set()
+    require(services.finish(first)["status"] == "completed", "Held workflow did not complete")
+
+
 def run(page, services, report, artifacts):
     from playwright.sync_api import expect
 
@@ -530,6 +596,7 @@ def run(page, services, report, artifacts):
     report["checks"].append({"id": EXPECTED[7], "passed": True, "authorization_header_only": True,
                              "storage_empty": True, "credential_absent_after_reload": True})
     run_submission_polish(page, services, report, artifacts)
+    run_queue_ux(page, services, report)
     require(not observed["url_leak"] and not observed["body_leak"] and not observed["missing_auth"],
             "Submission retry leaked a credential or dropped authentication")
 

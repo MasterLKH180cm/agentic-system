@@ -12,6 +12,8 @@ from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import ValidationError
 
+from agentic.queue_stream import read_stream_page
+from agentic.queue_view import TERMINAL, queue_summary
 from agentic.schemas import WorkflowIn
 from agentic.async_io import run_sync
 
@@ -85,12 +87,13 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
         run = await run_sync(store.get, tenant, run_id)
         if run is None:
             raise HTTPException(404, "Workflow not found")
-        resource = {"tenant": tenant, "namespace": run["specification"]["memory_namespace"]}
+        resource = {"tenant": tenant, "namespace": run["specification"].get("memory_namespace", "default")}
         principal = await run_sync(authenticator.authenticate, request.headers.get("authorization"))
         authenticator.require(principal, "workflow:read", resource)
 
         async def events():
             cursor = after
+            previous_queue = None
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and not await request.is_disconnected():
                 try:
@@ -99,14 +102,20 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
                 except HTTPException:
                     yield "event: auth_expired\ndata: {}\n\n"
                     return
-                pending = await run_sync(store.events, tenant, run_id, cursor, 201)
+                page = await run_sync(read_stream_page, store, tenant, run_id, cursor)
+                if page is None:
+                    return
+                pending, state = page
                 for event in pending[:200]:
                     cursor = event["id"]
                     yield f"id: {cursor}\nevent: workflow\ndata: {json.dumps(event)}\n\n"
-                state = await run_sync(store.get, tenant, run_id)
-                if state is None:
-                    return
-                if len(pending) <= 200 and state["status"] in {"completed", "failed", "cancelled"}:
+                queue = queue_summary(state, can_write="workflow:write" in principal.scopes)
+                # An evolving wait duration alone never creates another event.
+                identity = (queue["stage"], queue["first_dispatched_at"], queue["first_claimed_at"], queue["active_steps"], queue["can_cancel"])
+                if identity != previous_queue:
+                    yield "event: queue\ndata: " + json.dumps(queue) + "\n\n"
+                    previous_queue = identity
+                if len(pending) <= 200 and state["status"] in TERMINAL:
                     yield "event: done\ndata: " + json.dumps({"status": state["status"]}) + "\n\n"
                     return
                 yield ": keepalive\n\n"

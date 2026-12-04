@@ -271,6 +271,8 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 | 項目 | 預設 | 允許上限／範圍 | 來源 |
 | --- | --- | --- | --- |
 | Worker 並行 | 4 | 1–16 | [config](../agentic/config.py) |
+| 全服務非終態 runs | 1,000 | 與每租戶上限一同在提交交易內檢查。相同冪等鍵可取回原工作 | [排隊與容量](QUEUE_OPERATIONS.md) |
+| 派工 | 每類輪流服務租戶，預設偏好 1 個互動槽 | 有批次等候時，連續 3 次互動派工後給批次一輪。執行中的步驟保留其租約 | [排程規格](QUEUE_SCHEDULER_SPEC.md) |
 | 每 tenant 非終態 runs | 100 | 1–10,000；包含 queued、running、waiting approval | [config](../agentic/config.py)、[store](../agentic/store.py) |
 | 明確 DAG | 未提供時由 planner 產生 | 24 steps；每 step 16 dependencies | [schemas](../agentic/schemas.py) |
 | Model-generated plan | 依目標產生 | 1–8 steps | [planner](../agentic/planner.py) |

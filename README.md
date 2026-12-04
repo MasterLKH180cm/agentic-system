@@ -45,6 +45,7 @@ stay local unless explicitly configured otherwise.
 - [Python environments with uv](#python-environments-with-uv)
 - [MCP clients](#mcp-clients)
 - [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
+- [Durable queue, tenant fairness, cancellation and capacity settings](docs/QUEUE_OPERATIONS.md)
 - [Business tools setup and workflows / 企業工作用 MCP 工具](docs/BUSINESS_TOOLS.md)
 - [企業 MCP 驗收結果、壓測與資安分析](docs/BUSINESS_ACCEPTANCE.md)
 - [Validation and limits](#validation-and-limits)
