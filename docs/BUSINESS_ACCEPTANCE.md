@@ -4,12 +4,20 @@
 
 | 測試層 | 本機觀察 | 如何核對 |
 | --- | --- | --- |
-| 單元、整合 | Agentic 的 805 項 unit、548 項核心 integration 通過，行覆蓋率 91.74%、分支覆蓋率 86.21%。RAGs 起始版 1,915 項 unit、904 項核心 integration 通過。四個分組均禁止跳過。CI 另啟動 PostgreSQL、Redis 與 S3 相容服務 | PR 的 inventory、JUnit、coverage 與外部儲存 job |
+| 單元、整合 | Agentic 的 805 項 unit、548 項核心 integration 通過，行覆蓋率 91.74%、分支覆蓋率 86.21%。RAGs 修補後有 1,915 項 unit、914 項核心 integration 通過。四個分組均禁止跳過。Agentic CI 另以 PostgreSQL、Redis 與 S3 相容服務通過 22 項外部整合測試 | PR 的 inventory、JUnit、coverage 與外部儲存 job |
 | 企業 MCP 端到端 | 7/7。實際註冊工具、庫存核准、ERP 請購、移除權限與重試。Agentic、RAGs、worker 分程序 | `tests/e2e_business_tools.py` |
 | 受管知識庫、故障恢復 | 9/9 知識庫檢查與 6/6 恢復檢查。覆核來源、租戶隔離、工作程序重啟、逾時與事件續傳 | `tests/e2e_managed_rag_mcp.py`、`tests/e2e_resilience.py` |
 | 既有瀏覽器回歸 | 真實 Chromium 的工作流檢查 12/12，MCP 管理與權限檢查 14/14 | `tests/e2e_browser.py`、`tests/e2e_mcp_browser.py` |
 | 模擬使用者驗收 | 個人 stdio 14/14；Dashboard 6/6。四個瀏覽器身分各自持有憑證。核准前庫存 0，核准後 10，跨租戶查詢無法取得單據 | [任務與重現方式](BUSINESS_MOCK_UAT.md) |
 | 資安 | 檢查信任邊界與資料流，透過公開介面測試授權、核准和租戶隔離；對 Python 鎖檔比對套件公告 | [發現、修正與限制](BUSINESS_SECURITY_REVIEW.md) |
+
+CI 的七個 companion checkout 固定使用同一個 [RAGs 程式版本](https://github.com/MasterLKH180cm/RAGs/commit/c5e4eaa36df43702a2d992cc51feb69f5f5e6940)，涵蓋憑證傳輸、影像與模型套件、CRAG 實際權重與新 Qwen profile。
+
+## 知識庫模型升級
+
+使用相同固定權重、更新後的 Transformers 與獨立校準的 Qwen profile 經 RAG HTTP、Agent worker 和兩側 MCP 實際跑了兩題。有文件依據的案例得分 22.875，工作流成功；缺少必要欄位的案例得分 −9.75，在校準門檻 10.75 下回傳證據不足，沒有呼叫文字生成。模型合成端使用本機 HTTP 測試服務。[跨專案測試](../tests/e2e_admission_v03.py)
+
+RAGs 另外重跑 32 題獨立保留集。在 16 題可回答題目中保留 15 題，在 16 題不可回答題目中正確拒答 9 題；只靠語意比對的 8 題保留 7 題。拒答及語意保留皆未達事先訂定的門檻，新 profile 維持選用。[RAGs 保留集實測](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/admission-holdout-qwen-t5.json)
 
 ## 工作流併發
 
