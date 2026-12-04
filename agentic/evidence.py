@@ -39,6 +39,12 @@ def merge_source_scope(previous: dict, current: dict) -> dict:
     for key in SCOPED_SOURCE_FIELDS:
         if key in previous:
             if key in current and previous[key] != current[key]:
+                # A subsequent publication may close the same local revision.
+                # Normalization only retains interval bounds for verified local
+                # revisions. All immutable fields must still agree.
+                if key == "valid_to" and (previous[key] is None or current[key] is None):
+                    merged[key] = previous[key] or current[key]
+                    continue
                 raise ValueError("Conflicting historical source metadata")
             merged[key] = previous[key]
     if "valid_from" in merged:
@@ -101,6 +107,8 @@ def extractive_answer(sources: list[dict], observations: list[dict] | None = Non
     used = 0
     for item in observations or []:
         line = f"{item['step']}: {item.get('expression', 'value')} = {item['value']}"
+        if "as_of" in item:
+            line += f" (as of {item['as_of']})"
         if used + len(line) + 1 <= limit:
             lines.append(line)
             used += len(line) + 1
@@ -137,6 +145,15 @@ def is_refused(result: dict) -> bool:
     retrieval = result.get("retrieval", {})
     return (result.get("outcome") == "insufficient_evidence" or result.get("supported") is False
             or (isinstance(retrieval, dict) and retrieval.get("outcome") == "insufficient_evidence"))
+
+
+def structured_observation(step: str, structured: dict, as_of: str | None) -> dict:
+    aggregate = structured["aggregate"]
+    observation = {"step": step, "kind": "structured", **aggregate,
+                   "expression": aggregate["operation"], "provenance": structured["provenance"]}
+    if as_of is not None:
+        observation["as_of"] = utc_instant(as_of)
+    return observation
 
 
 def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: list | tuple = ()) -> EvidenceBundle:
@@ -229,9 +246,7 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
         if structured is not None:
             if assessment is None or assessment["admission"]["basis"] != "structured_exact":
                 raise ValueError("Structured observations require exact admission")
-            aggregate = structured["aggregate"]
-            bundle.observations.append({"step": name, "kind": "structured", **aggregate,
-                                        "expression": aggregate["operation"], "provenance": structured["provenance"]})
+            bundle.observations.append(structured_observation(name, structured, result.get("as_of")))
         if type(result.get("value")) in (int, float) and math.isfinite(result["value"]):
             bundle.observations.append({"step": name, "kind": "arithmetic", "value": result["value"],
                                         "expression": str(result.get("expression", "value"))[:120]})
@@ -241,8 +256,7 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
             if observation["kind"] == "structured":
                 value = normalize_structured({"aggregate": {key: observation.get(key) for key in (
                     "operation", "field", "value", "matched_rows")}, "provenance": observation.get("provenance")})
-                bundle.observations.append({"step": name, "kind": "structured", **value["aggregate"],
-                                            "expression": value["aggregate"]["operation"], "provenance": value["provenance"]})
+                bundle.observations.append(structured_observation(name, value, observation.get("as_of")))
             else:
                 if type(observation.get("value")) not in (int, float) or not math.isfinite(observation["value"]):
                     raise ValueError("Invalid inherited arithmetic value")
@@ -377,12 +391,16 @@ def refusal_result(reason: str, *, stop_reason: str = "no_usable_evidence") -> d
             "citations": [], "observations": [], "evidence_contract_version": CONTRACT_VERSION}
 
 
-def claimed_numbers(text: str, sources: list[dict]) -> set[str]:
+def claimed_numbers(text: str, sources: list[dict], observations: list[dict]) -> set[str]:
     # Exact dates in a verified interval can be cited. Their digits alone must
     # never support a different quantity (such as a refund amount of 2025).
     dates = {date for source in sources if source.get("requested_as_of") and "valid_from" in source
              for instant in [source["valid_from"], source.get("valid_to"), *source["requested_as_of"]]
              if instant for date in (instant, instant[:10])}
+    for observation in observations:
+        if observation.get("kind") == "structured" and "as_of" in observation:
+            instant = observation["as_of"]
+            dates.update((instant, instant[:10]))
     for date in sorted(dates, key=len, reverse=True):
         text = re.sub(r"(?<![\d-])" + re.escape(date) + r"(?![\dT-])", " ", text)
     return set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", text))
@@ -390,7 +408,7 @@ def claimed_numbers(text: str, sources: list[dict]) -> set[str]:
 
 def validate_synthesis(answer: str, sources: list[dict], observations: list[dict]) -> list[dict]:
     cited = validate_answer_citations(answer, sources)
-    claimed = claimed_numbers(CITATION.sub("", answer), cited)
+    claimed = claimed_numbers(CITATION.sub("", answer), cited, observations)
     available = "\n".join(source["text"] for source in cited)
     available += "\n" + "\n".join(str(item["value"]) + " " + item.get("expression", "") + " " + item["step"]
                                     for item in observations)

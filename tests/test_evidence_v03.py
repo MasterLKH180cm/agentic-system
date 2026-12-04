@@ -291,13 +291,17 @@ async def test_required_admission_uses_profile_not_supported_true(system, monkey
             await tools.execute(job, {})
 
 
-def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatch):
+@pytest.mark.parametrize("historical", [False, True])
+def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatch, historical):
     client, store, tools, _ = system
     data = reply(sources=[], structured=zero_result())
     data["mode_used"] = "structured"
+    at = "2030-01-01T00:00:00.000000+00:00"
+    scope = {"as_of": at} if historical else {}
+    data.update(scope)
     calls = rag_fixture(monkeypatch, [data])
     run = submit(client, goal="Count completed orders", steps=[
-        {"id": "read", "tool": "rag.search", "args": {"mode": "structured",
+        {"id": "read", "tool": "rag.search", "args": {"mode": "structured", **scope,
             "row_filters": [{"field": "state", "op": "eq", "value": "completed"}], "aggregate": {"operation": "count"}}},
         {"id": "answer", "tool": "model.summarize", "depends_on": ["read"]},
     ])
@@ -309,6 +313,19 @@ def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatc
     result = final["steps"][1]["result"]
     assert result["observations"][0]["value"] == 0 and result["citations"] == []
     assert result["observations"][0]["provenance"]["datasets"][0]["document_id"] == "orders"
+    packed, _, inherited = pack_evidence("Count orders", {"summary": result})
+    assert json.loads(packed)["observations"] == inherited
+    if historical:
+        assert inherited[0]["as_of"] == result["observations"][0]["as_of"] == at
+        assert at in result["answer"]
+        from agentic.evidence import validate_synthesis
+        validate_synthesis("As of 2030-01-01 there were 0 completed orders.", [], inherited)
+        with pytest.raises(ValueError, match="unsupported numeric"):
+            validate_synthesis("There were 2030 completed orders.", [], inherited)
+        with pytest.raises(ValueError):
+            collect_evidence({"summary": {"observations": [{**inherited[0], "as_of": "yesterday"}]}})
+    else:
+        assert "as_of" not in inherited[0]
     assert calls[0]["aggregate"] == {"operation": "count", "field": None}
     obs = {"read": {"tool": "rag.search", "result": final["steps"][0]["result"]},
            "answer": {"tool": "model.summarize", "result": result}}
@@ -546,3 +563,25 @@ def test_explicit_scope_and_provenance_survive_packing_without_changing_ordinary
     for partial in [{k:v for k,v in source.items() if k != 'valid_to'}, {**source, 'origin_source':'remote'}]:
         item, = normalize_citations([partial], requested_instants=[scope])
         assert 'valid_from' not in item and 'valid_to' not in item
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reverse", [False, True])
+def test_historical_reads_reconcile_a_newly_closed_revision(reverse):
+    from agentic.evidence import normalize_citations
+
+    source = {**SOURCE, "origin_source": "local", "revision": "r1", "valid_from": "2020-01-01T00:00:00Z"}
+    opened, = normalize_citations([{**source, "valid_to": None}], requested_instants=["2021-01-01T00:00:00Z"])
+    closed, = normalize_citations([{**source, "valid_to": "2024-01-01T00:00:00Z"}],
+                                  requested_instants=["2022-01-01T00:00:00Z"])
+    reads = [opened, closed]
+    if reverse:
+        reads.reverse()
+    merged, = normalize_citations(reads)
+    assert merged["valid_to"] == closed["valid_to"]
+    assert merged["requested_as_of"] == opened["requested_as_of"] + closed["requested_as_of"]
+
+    with pytest.raises(ValueError, match="does not cover"):
+        normalize_citations([{**opened, "requested_as_of": [closed["valid_to"]]}, closed])
+    with pytest.raises(ValueError, match="Conflicting historical"):
+        normalize_citations([closed, {**closed, "valid_to": "2025-01-01T00:00:00Z"}])

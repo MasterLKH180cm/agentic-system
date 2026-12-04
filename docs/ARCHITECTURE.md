@@ -230,6 +230,11 @@ open interval. Missing bounds leave revision validity unknown. The Agent sends
 the available title, revision, origin and bounds to synthesis together with the
 source excerpt. All of these fields count toward the existing context budget.
 
+A later document update can close a previously open interval during a workflow.
+When both lookups identify the same local revision and start, synthesis uses the
+known end if every requested instant is still covered. Conflicting finite ends
+or a requested instant outside the revised interval fail validation.
+
 The paired acceptance test stores two revisions, queries each side of their
 boundary, checks the current result, and exercises a legacy peer that ignores
 the instant. Run `python tests/e2e_historical_workflows.py --report reports/testing/document-history.json`

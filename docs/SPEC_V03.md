@@ -164,6 +164,12 @@ passage-citation array is empty. `rag.search` preserves this bounded structure;
 any added structured query arguments must reuse the companion API's finite
 predicate/aggregation schemas and tenant filtering, with no generic SQL.
 
+An explicitly scoped structured search carries its confirmed UTC `as_of` into
+each exact observation, including counts of zero with no passage citations.
+Merged and summarized observations retain that instant and the dataset
+revisions. A current search omits it. A verified date can describe the
+snapshot in the answer without authorizing its digits as a numeric result.
+
 ## 5. Typed synthesis and complete budget accounting
 
 ### Historical document queries

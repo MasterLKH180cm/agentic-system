@@ -6,7 +6,7 @@ import json
 import threading
 import uuid
 
-from e2e_support import Services, write_report
+from e2e_support import Services, eventually, write_report
 
 
 @contextmanager
@@ -21,10 +21,17 @@ def synthesis_fixture():
         def do_POST(self):
             assert self.path == "/v1/chat/completions" and self.headers["Authorization"] == "Bearer " + key
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            source, = json.loads(payload["messages"][-1]["content"])["sources"]
-            calls.append(source)
-            result = {"outcome": "success", "answer": f"{source['text']} [{source['chunk_id']}]",
-                      "cited_ids": [source['chunk_id']], "refusal_reason": None}
+            evidence = json.loads(payload["messages"][-1]["content"])
+            if evidence["sources"]:
+                source, = evidence["sources"]
+                calls.append(source)
+                answer, ids = f"{source['text']} [{source['chunk_id']}]", [source['chunk_id']]
+            else:
+                counts = evidence["observations"]
+                calls.append(counts)
+                answer = " ".join(f"As of {item['as_of'][:10]} there were {item['value']} completed orders." for item in counts)
+                ids = []
+            result = {"outcome": "success", "answer": answer, "cited_ids": ids, "refusal_reason": None}
             body = json.dumps({"choices": [{"message": {"content": json.dumps(result)}}],
                                "usage": {"prompt_tokens": 100, "completion_tokens": 40}}).encode()
             self.send_response(200)
@@ -108,6 +115,55 @@ def exercise():
         assert 'Historical search requires RAG to confirm the requested as_of' in json.dumps(events)
         checks['legacy_peer_ignored_scope'] = {'workflow_status': 'failed', 'retrieval_attempts': 1,
                                                'synthesis_calls': 0}
+        # The first authenticated query has already selected the open revision.
+        # Hold its reply until a publication closes that same revision.
+        first_question = 'What was the warehouse return period in 2023?'
+        first_read = fixture.proxy.fault(first_question, hold_requests=1)
+        workflow = fixture.submit(goal, steps=[
+            {'id': 'before', 'tool': 'rag.search', 'args': {'question': first_question, 'mode': 'sparse',
+                                                           'top_k': 1, 'as_of': '2023-01-01T00:00:00Z'}},
+            {'id': 'after', 'tool': 'rag.search', 'depends_on': ['before'],
+             'args': {'question': goal, 'mode': 'sparse', 'top_k': 1, 'as_of': '2024-01-01T00:00:00Z'}},
+            {'id': 'answer', 'tool': 'model.summarize', 'depends_on': ['before', 'after']},
+        ])
+        try:
+            eventually(lambda: first_read.forwarded == 1, description='first revision lookup')
+            fixture.request('POST', '/documents', rag=True, expected=201, data={
+                'document_id': 'warehouse-returns', 'title': 'Warehouse returns (45 days)',
+                'text': 'The warehouse return period is 45 days.', 'valid_from': '2025-01-01T00:00:00Z',
+                'expected_revision': revisions[30]})
+        finally:
+            first_read.release.set()
+        state = fixture.finish(workflow, timeout=45)
+        assert state['status'] == 'completed', state
+        results = {node['id']: node['result'] for node in state['steps']}
+        before, = results['before']['citations']
+        after, = results['after']['citations']
+        cited, = results['answer']['citations']
+        assert before['valid_to'] is None and after['valid_to'] == '2025-01-01T00:00:00.000000+00:00'
+        assert before['chunk_id'] == after['chunk_id'] == cited['chunk_id'] == calls[-1]['chunk_id']
+        assert cited['revision'] == revisions[30] and cited['valid_to'] == after['valid_to'] == calls[-1]['valid_to']
+        assert cited['requested_as_of'] == calls[-1]['requested_as_of'] == before['requested_as_of'] + after['requested_as_of']
+        checks['revision_closed_between_lookups'] = {'valid_to': cited['valid_to'], 'requested_as_of': cited['requested_as_of']}
+        fixture.request('POST', '/documents', rag=True, expected=201, data={
+            'document_id': 'orders', 'title': 'Order history', 'rows': [{'state': 'pending'}],
+            'valid_from': '2020-01-01T00:00:00Z'})
+        count = {'mode': 'structured', 'row_filters': [{'field': 'state', 'op': 'eq', 'value': 'completed'}],
+                 'aggregate': {'operation': 'count'}}
+        instants = ['2022-01-01T00:00:00.000000+00:00', '2024-01-01T00:00:00.000000+00:00']
+        workflow = fixture.submit('Count completed orders at both snapshots.', steps=[
+            {'id': 'first', 'tool': 'rag.search', 'args': {**count, 'as_of': instants[0]}},
+            {'id': 'second', 'tool': 'rag.search', 'args': {**count, 'as_of': instants[1]}},
+            {'id': 'answer', 'tool': 'model.summarize', 'depends_on': ['first', 'second']},
+        ])
+        state = fixture.finish(workflow, timeout=45)
+        assert state['status'] == 'completed', state
+        final = next(step['result'] for step in state['steps'] if step['id'] == 'answer')
+        assert final['citations'] == [] and final['observations'] == calls[-1]
+        assert sorted(item['as_of'] for item in calls[-1]) == instants
+        assert all(item['value'] == 0 and item['matched_rows'] == 0 for item in calls[-1])
+        assert all(instant[:10] in final['answer'] for instant in instants)
+        checks['scoped_empty_counts'] = {'instants': instants, 'values': [item['value'] for item in calls[-1]]}
     return {'schema': 'agent-document-history-v1', 'passed': True, 'checks': checks,
             'services': ['RAG document HTTP', 'Agent workflow HTTP', 'independent worker', 'recording synthesis fixture']}
 

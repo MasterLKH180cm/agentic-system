@@ -56,7 +56,7 @@ def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dic
         return {**result, "reason": "unknown_citation"}
     sources = [bundle.sources[key] for key in refs if bundle.sources[key]["text"].strip()]
     answer_text = CITATION.sub("", answer)
-    answer_numbers = claimed_numbers(answer_text, sources)
+    answer_numbers = claimed_numbers(answer_text, sources, bundle.observations)
     observation_text = "\n".join(str(item["value"]) + " " + item.get("expression", "") + " " + item["step"]
                                  for item in bundle.observations)
     exact_numbers = set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", observation_text))

@@ -5,19 +5,19 @@
     "historical": {
       "as_of": "2021-12-31T23:59:59.000000+00:00",
       "days": 14,
-      "revision": "e1d4341456e54a51abef9ab8052f8b7c",
-      "chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+      "revision": "f46cd27599164552a7447b6cad4f7643",
+      "chunk_id": "5ad8da325364f44f3e64ceb7751d77c9",
       "synthesis_source": {
-        "chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+        "chunk_id": "5ad8da325364f44f3e64ceb7751d77c9",
         "document_id": "warehouse-returns",
         "text": "The warehouse return period is 14 days.",
         "requested_as_of": [
           "2021-12-31T23:59:59.000000+00:00"
         ],
         "title": "Warehouse returns (14 days)",
-        "revision": "e1d4341456e54a51abef9ab8052f8b7c",
+        "revision": "f46cd27599164552a7447b6cad4f7643",
         "origin_source": "local",
-        "origin_chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+        "origin_chunk_id": "5ad8da325364f44f3e64ceb7751d77c9",
         "valid_from": "2020-01-01T00:00:00.000000+00:00",
         "valid_to": "2022-01-01T00:00:00.000000+00:00"
       }
@@ -25,19 +25,19 @@
     "revision_boundary": {
       "as_of": "2022-01-01T00:00:00.000000+00:00",
       "days": 30,
-      "revision": "5888687c91384d478f6fcd73f74e097d",
-      "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+      "revision": "99bcc78e2ca04520b7022a8026742e87",
+      "chunk_id": "2cdd63c0a474fd4cf6a70c094e9332e9",
       "synthesis_source": {
-        "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "chunk_id": "2cdd63c0a474fd4cf6a70c094e9332e9",
         "document_id": "warehouse-returns",
         "text": "The warehouse return period is 30 days.",
         "requested_as_of": [
           "2022-01-01T00:00:00.000000+00:00"
         ],
         "title": "Warehouse returns (30 days)",
-        "revision": "5888687c91384d478f6fcd73f74e097d",
+        "revision": "99bcc78e2ca04520b7022a8026742e87",
         "origin_source": "local",
-        "origin_chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "origin_chunk_id": "2cdd63c0a474fd4cf6a70c094e9332e9",
         "valid_from": "2022-01-01T00:00:00.000000+00:00",
         "valid_to": null
       }
@@ -45,10 +45,10 @@
     "current": {
       "as_of": null,
       "days": 30,
-      "revision": "5888687c91384d478f6fcd73f74e097d",
-      "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+      "revision": "99bcc78e2ca04520b7022a8026742e87",
+      "chunk_id": "2cdd63c0a474fd4cf6a70c094e9332e9",
       "synthesis_source": {
-        "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "chunk_id": "2cdd63c0a474fd4cf6a70c094e9332e9",
         "document_id": "warehouse-returns",
         "text": "The warehouse return period is 30 days."
       }
@@ -57,6 +57,23 @@
       "workflow_status": "failed",
       "retrieval_attempts": 1,
       "synthesis_calls": 0
+    },
+    "revision_closed_between_lookups": {
+      "valid_to": "2025-01-01T00:00:00.000000+00:00",
+      "requested_as_of": [
+        "2023-01-01T00:00:00.000000+00:00",
+        "2024-01-01T00:00:00.000000+00:00"
+      ]
+    },
+    "scoped_empty_counts": {
+      "instants": [
+        "2022-01-01T00:00:00.000000+00:00",
+        "2024-01-01T00:00:00.000000+00:00"
+      ],
+      "values": [
+        0,
+        0
+      ]
     }
   },
   "services": [
@@ -65,5 +82,5 @@
     "independent worker",
     "recording synthesis fixture"
   ],
-  "measured_at": "2026-12-04T11:23:55.713394+00:00"
+  "measured_at": "2026-12-04T11:45:28.190612+00:00"
 }

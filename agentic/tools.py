@@ -17,7 +17,8 @@ from agentic.async_io import run_sync
 from agentic.admission import CONTRACT_VERSION, normalize_structured, parse_assessment, require_admission, upstream_identity
 from agentic.evidence import (
     CITATION, SOURCE_ID, SYNTHESIS_SYSTEM, SynthesisEnvelope, collect_evidence,
-    extractive_answer, normalize_citations, pack_evidence, refusal_result, strict_json_loads, validate_synthesis,
+    extractive_answer, normalize_citations, pack_evidence, refusal_result, strict_json_loads,
+    structured_observation, validate_synthesis,
 )
 from agentic.model import ModelGateway
 from agentic.control import ControlPlane
@@ -332,8 +333,7 @@ class Tools:
             citations = []
         # Only citations returned by the configured, tenant-authenticated RAG API
         # can enter the evidence set; the model never supplies source records.
-        observations = [] if structured is None else [{"step": "structured", "expression": structured["aggregate"]["operation"],
-                                                       "value": structured["aggregate"]["value"]}]
+        observations = [] if structured is None else [structured_observation("structured", structured, as_of)]
         result = {"answer": extractive_answer(citations, observations) if citations or observations else None,
                   "citations": citations, "retrieval": assessment, "quarantined_ids": quarantined,
                   "strategy": strategy, "requested_strategy": args["mode"], "generation": False,
@@ -371,6 +371,8 @@ class Tools:
             system += (" requested_as_of contains query instants. Only verified local valid_from/valid_to bounds "
                        "establish revision validity. Missing bounds mean unknown validity. "
                        "Use passage evidence to answer the question.")
+        if any("as_of" in item for item in bundle.observations):
+            system += " Each structured observation's as_of identifies the document snapshot used for that aggregate."
         capacity = await run_sync(self.model.input_capacity, system,
                                  tenant=job["tenant"], run_id=job["run_id"], **schema_kwargs)
         prompt, citations, observations = pack_evidence(question, bundle, limit=capacity)
