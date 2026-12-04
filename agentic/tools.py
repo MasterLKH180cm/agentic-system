@@ -23,7 +23,7 @@ from agentic.model import ModelGateway
 from agentic.control import ControlPlane
 from agentic.memory import Memory
 from agentic.mcp_management import MCPManager
-from agentic.schemas import ALL_TOOLS, ARGUMENT_MODELS, CONDITIONAL_TOOLS, Step
+from agentic.schemas import ALL_TOOLS, ARGUMENT_MODELS, CONDITIONAL_TOOLS, Step, utc_instant
 from agentic.store import LeaseLost, Store
 from agentic.storage_adapters import ArtifactStore
 
@@ -90,6 +90,10 @@ class RegisteredTool:
     read_only: bool = True
     approval_required: bool = False
     internal: bool = False
+
+
+class HistoricalScopeError(ValueError):
+    """The authenticated document service couldn't confirm the requested snapshot."""
 
 
 SYNTHESIS_TEXT_SYSTEM = (
@@ -269,7 +273,7 @@ class Tools:
             raise PermissionError("No RAG credential for workflow tenant")
         payload = {"question": args["question"] or job["goal"], "mode": args["mode"],
                    "top_k": args["top_k"], "generate": False}
-        for name in ("row_filters", "aggregate"):
+        for name in ("row_filters", "aggregate", "as_of"):
             if args.get(name):
                 payload[name] = args[name]
         # One deadline covers connection, headers and the entire streamed body.
@@ -293,7 +297,15 @@ class Tools:
                 data = strict_json_loads(body)
         if not isinstance(data, dict):
             raise ValueError("Invalid RAG response")
-        citations = normalize_citations(data.get("citations", []))
+        as_of = args.get("as_of")
+        if as_of is not None:
+            try:
+                confirmed = utc_instant(data.get("as_of"))
+            except ValueError as exc:
+                raise HistoricalScopeError("Historical search requires a RAG server that confirms as_of") from exc
+            if confirmed != as_of:
+                raise HistoricalScopeError("RAG response refers to a different historical instant")
+        citations = normalize_citations(data.get("citations", []), requested_instants=[as_of] if as_of else [])
         if len(citations) > args["top_k"]:
             raise ValueError("RAG returned more evidence than requested")
         assessment = parse_assessment(data, len(citations))
@@ -326,6 +338,8 @@ class Tools:
                   "citations": citations, "retrieval": assessment, "quarantined_ids": quarantined,
                   "strategy": strategy, "requested_strategy": args["mode"], "generation": False,
                   "evidence_contract_version": CONTRACT_VERSION}
+        if as_of is not None:
+            result["as_of"] = as_of
         if structured is not None:
             result["structured_result"] = structured
         if data.get("engine") is not None:
@@ -353,6 +367,10 @@ class Tools:
             if routes[0].supports_json_schema:
                 schema_kwargs["response_schema"] = _synthesis_response_schema(list(bundle.sources))
                 system = SYNTHESIS_TEXT_SYSTEM
+        if any(source.get("requested_as_of") for source in bundle.sources.values()):
+            system += (" requested_as_of contains query instants. Only verified local valid_from/valid_to bounds "
+                       "establish revision validity. Missing bounds mean unknown validity. "
+                       "Use passage evidence to answer the question.")
         capacity = await run_sync(self.model.input_capacity, system,
                                  tenant=job["tenant"], run_id=job["run_id"], **schema_kwargs)
         prompt, citations, observations = pack_evidence(question, bundle, limit=capacity)

@@ -65,6 +65,8 @@ def plan_response_schema(allowed: set[str]) -> dict:
             definitions[prefix + "_" + key] = _compact_schema(schema)
         arguments = _compact_schema(arguments)
         if name == "rag.search":
+            # Only a caller-supplied typed step may choose a historical instant.
+            arguments["properties"].pop("as_of")
             basic = deepcopy(arguments)
             for key in ("row_filters", "aggregate"):
                 basic["properties"].pop(key)
@@ -107,6 +109,8 @@ def _planning_message(
         # The complete schema is already sent in response_format. A short name
         # guide grounds tool choices without repeating that schema in the prompt.
         payload["argument_fields"] = {name: list(ARGUMENT_MODELS[name].model_fields) for name in sorted(allowed)}
+        if "rag.search" in allowed:
+            payload["argument_fields"]["rag.search"].remove("as_of")
     else:
         payload["response_schema"] = response_schema
 
@@ -194,6 +198,8 @@ async def plan(
             raise ValueError("Planner must create 1 to 8 steps")
         data = WorkflowIn(goal=goal, steps=[Step.model_validate(s) for s in parsed["steps"]])
         assert data.steps is not None
+        if any(step.tool == "rag.search" and step.args.get("as_of") is not None for step in data.steps):
+            raise ValueError("Historical search requires a caller-supplied step")
         ControlPlane.validate_steps(data.steps, specification or {"allowed_tools": sorted(allowed)},
                                     loop=loop, features=permissions, online=True)
         return data.steps

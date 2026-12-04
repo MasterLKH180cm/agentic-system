@@ -1,0 +1,69 @@
+{
+  "schema": "agent-document-history-v1",
+  "passed": true,
+  "checks": {
+    "historical": {
+      "as_of": "2021-12-31T23:59:59.000000+00:00",
+      "days": 14,
+      "revision": "e1d4341456e54a51abef9ab8052f8b7c",
+      "chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+      "synthesis_source": {
+        "chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+        "document_id": "warehouse-returns",
+        "text": "The warehouse return period is 14 days.",
+        "requested_as_of": [
+          "2021-12-31T23:59:59.000000+00:00"
+        ],
+        "title": "Warehouse returns (14 days)",
+        "revision": "e1d4341456e54a51abef9ab8052f8b7c",
+        "origin_source": "local",
+        "origin_chunk_id": "566ccc74a9f7ef86783c700e5f293d0d",
+        "valid_from": "2020-01-01T00:00:00.000000+00:00",
+        "valid_to": "2022-01-01T00:00:00.000000+00:00"
+      }
+    },
+    "revision_boundary": {
+      "as_of": "2022-01-01T00:00:00.000000+00:00",
+      "days": 30,
+      "revision": "5888687c91384d478f6fcd73f74e097d",
+      "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+      "synthesis_source": {
+        "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "document_id": "warehouse-returns",
+        "text": "The warehouse return period is 30 days.",
+        "requested_as_of": [
+          "2022-01-01T00:00:00.000000+00:00"
+        ],
+        "title": "Warehouse returns (30 days)",
+        "revision": "5888687c91384d478f6fcd73f74e097d",
+        "origin_source": "local",
+        "origin_chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "valid_from": "2022-01-01T00:00:00.000000+00:00",
+        "valid_to": null
+      }
+    },
+    "current": {
+      "as_of": null,
+      "days": 30,
+      "revision": "5888687c91384d478f6fcd73f74e097d",
+      "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+      "synthesis_source": {
+        "chunk_id": "cdfc82eb420ebe45ae0ebc42b0e72eac",
+        "document_id": "warehouse-returns",
+        "text": "The warehouse return period is 30 days."
+      }
+    },
+    "legacy_peer_ignored_scope": {
+      "workflow_status": "failed",
+      "retrieval_attempts": 1,
+      "synthesis_calls": 0
+    }
+  },
+  "services": [
+    "RAG document HTTP",
+    "Agent workflow HTTP",
+    "independent worker",
+    "recording synthesis fixture"
+  ],
+  "measured_at": "2026-12-04T11:23:55.713394+00:00"
+}

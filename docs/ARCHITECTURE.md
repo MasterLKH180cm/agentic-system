@@ -204,6 +204,37 @@ refusal reason. Budget, deadline and policy stops remain distinct outcomes.
 
 ## Retrieval and synthesis outcomes
 
+To look up the warehouse return policy as it applied at a specific instant,
+submit the following body to `POST /workflows` with the usual tenant credential.
+The configured RAG URL and tenant key serve both current and historical queries.
+
+```json
+{
+  "goal": "What was the warehouse return period?",
+  "steps": [
+    {"id": "lookup", "tool": "rag.search", "args": {"mode": "sparse", "top_k": 1, "as_of": "2022-01-01T07:59:59+08:00"}},
+    {"id": "answer", "tool": "model.summarize", "depends_on": ["lookup"]}
+  ]
+}
+```
+
+The worker sends `2021-12-31T23:59:59.000000+00:00` to the document API and
+requires a matching `as_of` in the reply. If the configured RAG server omits
+the timestamp, upgrade the server before using historical workflows. Omit the
+argument to retrieve current documents. The explicit step works with offline
+and provider-backed synthesis. The planner leaves historical scope to the caller.
+
+Each scoped citation lists its `requested_as_of` instants. For a local revision,
+`valid_from` is inclusive and `valid_to` is exclusive. A null end denotes an
+open interval. Missing bounds leave revision validity unknown. The Agent sends
+the available title, revision, origin and bounds to synthesis together with the
+source excerpt. All of these fields count toward the existing context budget.
+
+The paired acceptance test stores two revisions, queries each side of their
+boundary, checks the current result, and exercises a legacy peer that ignores
+the instant. Run `python tests/e2e_historical_workflows.py --report reports/testing/document-history.json`
+with the companion RAGs checkout installed. [Recorded HTTP and synthesis results](../reports/document-history-acceptance.json)
+
 The authenticated RAG response carries a validated assessment under the
 `rag.search` result's `retrieval` field. An empty retrieval completes its tool
 operation so another independent branch can still contribute evidence. It does

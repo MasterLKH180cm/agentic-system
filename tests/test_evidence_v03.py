@@ -488,3 +488,61 @@ def test_refusal_round_exhaustion_retains_typed_last_reason(system, monkeypatch)
     assert result["stop_reason"] == "rounds_exhausted"
     assert result["last_refusal_reason"] == "below_admission_threshold"
     assert result["citations"] == [] and len(calls) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('echo', [None, '2032-06-01T00:00:00Z', '2031-06-01'])
+async def test_historical_query_rejects_unconfirmed_peers(system, monkeypatch, echo):
+    from agentic.tools import HistoricalScopeError
+
+    _, _, tools, _ = system
+    data = reply()
+    if echo is not None:
+        data['as_of'] = echo
+    calls = rag_fixture(monkeypatch, [data])
+    with pytest.raises(HistoricalScopeError):
+        await tools.execute({'tool': 'rag.search', 'tenant': 'a', 'run_id': 'fixture', 'goal': 'Find policy',
+                             'args': {'as_of': '2031-06-01T08:00:00+08:00'}}, {})
+    assert calls[0]['as_of'] == '2031-06-01T00:00:00.000000+00:00'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('instant', ['2031-06-01', '2031-06-01T00:00:00', '2031-02-30T00:00:00Z',
+                                     '2031-01-01T00:00:00+01:99', 123, True, 'yesterday'])
+def test_explicit_lookup_requires_a_timestamp_with_offset(instant):
+    from agentic.schemas import SearchArgs
+    with pytest.raises(ValueError):
+        SearchArgs(as_of=instant)
+
+
+@pytest.mark.unit
+def test_explicit_scope_and_provenance_survive_packing_without_changing_ordinary_wire():
+    from agentic.evidence import normalize_citations, validate_synthesis
+    q = 'What is the session timeout?'
+    start, scope, end = '2030-01-01T00:00:00Z', '2031-01-01T00:00:00Z', '2032-01-01T00:00:00Z'
+    source = {**SOURCE, 'origin_source': 'local', 'title': 'Canonical policy', 'revision': 'r2',
+              'valid_from': start, 'valid_to': end, 'requested_as_of': ['2040-01-01T00:00:00Z']}
+    # Transport extras cannot grant a historical scope to an ordinary call.
+    current, = normalize_citations([source], requested_instants=[])
+    ordinary, _, _ = pack_evidence(q, {'read': {'citations': [current]}})
+    assert json.loads(ordinary)['sources'] == [SOURCE]
+    scoped, = normalize_citations([source], requested_instants=[scope])
+    first, = normalize_citations([source], requested_instants=[start])
+    inputs = {'first': {'citations': [first]}, 'second': {'citations': [scoped]}}
+    encoded, citations, _ = pack_evidence(q, inputs)
+    entry, = json.loads(encoded)['sources']
+    assert entry['title'] == 'Canonical policy' and entry['revision'] == 'r2'
+    assert len(entry['requested_as_of']) == 2 and entry['valid_from'] == '2030-01-01T00:00:00.000000+00:00'
+    limited, unusable, _ = pack_evidence(q, inputs, len(ordinary.encode()))
+    assert not unusable and not json.loads(limited)['sources']
+    validate_synthesis('The interval begins 2030-01-01. Session timeout is 30 minutes [c1]', citations, [])
+    with pytest.raises(ValueError, match='unsupported numeric'):
+        validate_synthesis('The session timeout is 2030 minutes [c1]', citations, [])
+    with pytest.raises(ValueError, match='Conflicting historical'):
+        collect_evidence({**inputs, 'wrong': {'citations': [{**scoped, 'revision': 'changed'}]}})
+    for invalid in [{**source, 'valid_from': end}, {**source, 'valid_to': scope}, {**source, 'valid_from': 'invalid'}]:
+        with pytest.raises(ValueError):
+            normalize_citations([invalid], requested_instants=[scope])
+    for partial in [{k:v for k,v in source.items() if k != 'valid_to'}, {**source, 'origin_source':'remote'}]:
+        item, = normalize_citations([partial], requested_instants=[scope])
+        assert 'valid_from' not in item and 'valid_to' not in item

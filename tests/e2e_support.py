@@ -63,6 +63,7 @@ def clean_environment():
 class Fault:
     failures: int = 0
     hold_requests: int = 0
+    ignore_as_of: bool = False
     calls: int = 0
     forwarded: int = 0
     finished: int = 0
@@ -114,6 +115,10 @@ class FaultProxy:
                     if rule and attempt <= rule.failures:
                         self.reply(503, b'{"detail":"controlled transient fixture failure"}')
                         return
+                    if rule and rule.ignore_as_of:
+                        unscoped = json.loads(body)
+                        assert unscoped.pop('as_of', None) is not None
+                        body = json.dumps(unscoped).encode()
                     with httpx.Client(timeout=10, trust_env=False) as client:
                         result = client.post(owner.rag_url + "/query", content=body, headers={
                             "Authorization": self.headers.get("Authorization", ""),
@@ -141,8 +146,8 @@ class FaultProxy:
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
 
-    def fault(self, question, *, failures=0, hold_requests=0):
-        rule = Fault(failures=failures, hold_requests=hold_requests)
+    def fault(self, question, *, failures=0, hold_requests=0, ignore_as_of=False):
+        rule = Fault(failures=failures, hold_requests=hold_requests, ignore_as_of=ignore_as_of)
         with self.lock:
             require(question not in self.rules, "A fixture question must identify one fault scenario")
             self.rules[question] = rule
@@ -159,8 +164,9 @@ class FaultProxy:
 
 
 class Services:
-    def __init__(self, *, step_timeout=7, postgres=None, rag_postgres=None):
+    def __init__(self, *, step_timeout=7, postgres=None, rag_postgres=None, agent_env=None):
         self.step_timeout, self.postgres, self.rag_postgres = step_timeout, postgres, rag_postgres
+        self.agent_env = agent_env or {}
         self.children = []
         self.diagnostics = {}
         self.proxy = None
@@ -216,6 +222,7 @@ class Services:
             self.ready(self.rag_url, rag)
             self.proxy = FaultProxy(self.rag_url)
             self.env["AGENT_RAG_URL"] = self.proxy.url
+            self.env.update(self.agent_env)
             api = self.start("api", [sys.executable, "-m", "uvicorn", "agentic.api:app", "--host", "127.0.0.1",
                                      "--port", self.agent_url.rsplit(":", 1)[1]])
             self.ready(self.agent_url, api)

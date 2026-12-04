@@ -198,12 +198,16 @@ jobs:
         run: python tests/e2e_v03.py
       - name: Managed RAG MCP source through the real API and worker
         run: python tests/e2e_managed_rag_mcp.py --report reports/testing/managed-rag-mcp.json
+      - name: Document revision history through the Agent API, worker and synthesis provider
+        run: python tests/e2e_historical_workflows.py --report reports/testing/document-history.json
       - name: Publish managed MCP two-service evidence
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: managed-rag-mcp-evidence
-          path: reports/testing/managed-rag-mcp.json
+          path: |
+            reports/testing/managed-rag-mcp.json
+            reports/testing/document-history.json
           if-no-files-found: error
       - name: Business tools through actual Agent, RAG, worker and stdio clients
         run: python tests/e2e_business_tools.py --report reports/testing/business-mcp.json
