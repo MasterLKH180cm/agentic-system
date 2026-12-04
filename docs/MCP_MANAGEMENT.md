@@ -85,6 +85,10 @@ container is not automatically available to an Agentic container.
 }
 ```
 
+For an explicitly trusted private Compose network using `http://rags:8000`,
+set `RAGS_MCP_ALLOW_INSECURE_HTTP=true` in this target’s `env`. Use HTTPS for
+remote services. The bridge supports loopback HTTP for local development.
+
 Provision `ACME_RAGS_MCP_API_KEY` for the same tenant in RAGs with the dedicated
 **`mcp_reader`** role. It grants exactly `rags:read`, `rags:query` and `rags:mcp`.
 For a RAG HTTP service with this single credential, configure both maps there:

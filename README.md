@@ -46,6 +46,7 @@ stay local unless explicitly configured otherwise.
 - [MCP clients](#mcp-clients)
 - [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
 - [Business tools setup and workflows / 企業工作用 MCP 工具](docs/BUSINESS_TOOLS.md)
+- [企業 MCP 驗收結果、壓測與資安分析](docs/BUSINESS_ACCEPTANCE.md)
 - [Validation and limits](#validation-and-limits)
 - [2026-12-02 regression and measured MCP optimization](docs/OPTIMIZATION_20261202.md)
 
@@ -511,8 +512,9 @@ gates and is not enabled by default**: it refused 9/16 held-out unanswerable
 cases, and admitted hybrid Recall@3 fell from 0.85 to 0.70. See the
 [historical RAG report](https://github.com/MasterLKH180cm/RAGs/blob/f7b76d847cefca23a1142f66bb201d1dc01931ee/reports/admission-verification-qwen-v03.json)
 and the separate [2026-11-23 generation and admission evidence](docs/QWEN_RESULTS_20261123.md).
-Correct refusal propagation and an allowlisted profile ID do not establish
-model quality.
+The 2026-12-04 Transformers 5 runtime uses a separately calibrated profile.
+It retained 15 of 16 answerable cases and refused 9 of 16 unanswerable cases on
+the frozen holdout. It remains opt-in. See the [cross-project acceptance results](docs/BUSINESS_ACCEPTANCE.md).
 
 Events expose only fixed outcome/reason/basis values, approved profile IDs,
 bounded counts and validated engine identity. New diagnostic metadata does not
@@ -1326,7 +1328,8 @@ configuration examples. Prepare this repository with `uv sync --locked --extra m
 (include other extras you want to retain), and register
 `uv run --directory /ABSOLUTE/PATH/TO/agentic-system --no-sync python -m agentic.mcp_server`
 with `AGENT_URL` and `AGENT_API_KEY`. Replace the sample repository path so the
-client uses the prepared environment independently of its working directory.
+client uses the prepared environment independently of its working directory. Set
+`AGENT_URL` to an HTTPS endpoint for a remote service. Loopback HTTP is supported for local development.
 
 The bridge exposes `start_research_workflow`, `get_workflow_status`, and
 `get_workflow_events` according to the credential's capabilities. Add the

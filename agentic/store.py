@@ -498,7 +498,8 @@ class Store:
             self.refresh(conn, job["run_id"])
             return True
 
-    def approve(self, tenant: str, run_id: str, step_id: str, approved: bool, reason: str) -> bool:
+    def approve(self, tenant: str, run_id: str, step_id: str, approved: bool, reason: str,
+                *, approver_subject: str | None = None) -> bool:
         if type(approved) is not bool:
             raise ValueError("Approval decision must be boolean")
         with self._run_connection(run_id, tenant=tenant) as conn:
@@ -517,8 +518,10 @@ class Store:
             )
             if not cur.rowcount:
                 return False
-            self.event(conn, tenant, run_id, step_id,
-                       "approved" if approved else "rejected", {"reason_provided": bool(reason)})
+            decision = {"reason_provided": bool(reason)}
+            if approver_subject is not None:
+                decision["approver_subject"] = approver_subject
+            self.event(conn, tenant, run_id, step_id, "approved" if approved else "rejected", decision)
             self.refresh(conn, run_id)
             return True
 

@@ -1,19 +1,37 @@
 """MCP stdio bridge with local and authenticated remote feature permissions."""
+import ipaddress
 import os
 from urllib.parse import quote
 
 import httpx
+from pydantic import ValidationError
 
-from agentic.features import FeatureDisabled, Features
 from agentic.config import MODEL_PROVIDERS
-
+from agentic.features import FeatureDisabled, Features
 
 BASE_URL = os.getenv("AGENT_URL", "http://127.0.0.1:8001").rstrip("/")
 API_KEY = os.getenv("AGENT_API_KEY", "local-agent-key")
 HEADERS = {"Authorization": "Bearer " + API_KEY, "X-Agent-Interface": "mcp"}
 
 
+def _validate_api_url(base: str) -> None:
+    """Check the configured destination before the first authenticated request."""
+    try:
+        url = httpx.URL(base)
+        if (not url.host or url.scheme not in {"https", "http"} or url.userinfo or url.port == 0
+                or len(base) > 2048 or any(ch.isspace() or not ch.isprintable() for ch in base)
+                or any(ch in base for ch in ("?", "#", "\\"))):
+            raise ValueError
+        if url.scheme == "http" and url.host != "localhost":
+            address = ipaddress.ip_address(url.host)
+            if not address.is_loopback or "%" in url.host or getattr(address, "ipv4_mapped", None):
+                raise ValueError
+    except (ValueError, httpx.InvalidURL):
+        raise ValueError("AGENT_URL requires HTTPS or loopback HTTP, without userinfo, query or fragment") from None
+
+
 def remote_capabilities() -> dict:
+    _validate_api_url(BASE_URL)
     with httpx.Client(timeout=20, trust_env=False) as client:
         response = client.get(BASE_URL + "/capabilities", headers=HEADERS)
         response.raise_for_status()
@@ -90,11 +108,15 @@ def create_server(features: Features | None = None, *, business: bool = False):
             from agentic.schemas import WorkflowIn
 
             check_business()
-            payload = WorkflowIn.model_validate({
-                "goal": "Call " + tool, "steps": [{"id": "execute", "tool": "mcp.call", "args": {
-                    "connection_id": connection_id, "tool": tool, "arguments": arguments}}],
-                "idempotency_key": idempotency_key,
-            })
+            try:
+                payload = WorkflowIn.model_validate({
+                    "goal": "Call " + tool, "steps": [{"id": "execute", "tool": "mcp.call", "args": {
+                        "connection_id": connection_id, "tool": tool, "arguments": arguments}}],
+                    "idempotency_key": idempotency_key,
+                })
+            except ValidationError:
+                # Pydantic diagnostics can include the whole business step in an MCP error.
+                raise ValueError("Invalid tool workflow fields or argument size") from None
             with httpx.Client(timeout=100, trust_env=False) as client:
                 response = client.post(BASE_URL + "/workflows", headers=HEADERS,
                                        json=payload.model_dump(exclude_unset=True))

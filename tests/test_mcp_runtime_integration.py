@@ -152,6 +152,22 @@ def test_effect_waits_for_distinct_approver_and_duplicate_payload_remains_identi
     assert "mcp" in result and "citations" not in result and "answer" not in result
 
 
+@pytest.mark.parametrize(("approved", "event_type"), [(True, "approved"), (False, "rejected")])
+def test_approval_event_identifies_the_authenticated_decision_maker(managed_system, approved, event_type):
+    client, _app, worker, _published = managed_system
+    run_id = submit(client, [remote_step("publish_note", {"message": "Delivery note"})])
+    asyncio.run(worker.once())
+    subject = client.get("/mcp/capabilities", headers=APPROVER).json()["subject"]
+    path = f"/workflows/{run_id}/approve/remote"
+    decision = {"approved": approved, "reason": "Reviewed quarterly order"}
+    assert client.post(path, headers=A, json=decision).status_code == 403
+    assert client.post(path, headers=APPROVER, json=decision).status_code == 200
+    assert client.post(path, headers=APPROVER, json=decision).status_code == 409
+    events = client.get(f"/workflows/{run_id}/events", headers=A).json()
+    decisions = [(event["type"], event["payload"]) for event in events if event["type"] in {"approved", "rejected"}]
+    assert decisions == [(event_type, {"approver_subject": subject, "reason_provided": True})]
+
+
 def test_hot_disable_blocks_queued_call_and_reenable_does_not_revive_old_snapshot(managed_system):
     client, app, worker, published = managed_system
     run_id = submit(client, [remote_step()])

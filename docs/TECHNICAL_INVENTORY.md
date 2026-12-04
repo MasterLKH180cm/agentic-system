@@ -124,7 +124,7 @@ stdio，不提供 HTTP／SSE MCP server transport。Outbound client 另由以下
 `python -m agentic.business_mcp catalog` 列出工具名稱、用途與 JSON arguments 範例。
 `serve` 啟動 stdio 服務，`target --tenant <tenant>` 產生 API／worker 的核准設定。
 使用者可在 Dashboard 的 **Call an authorized MCP tool** 中選取獲准的工具，直接檢視
-schema、調整範例並提交工作流。[工具逐項清單、操作與授權範例](BUSINESS_TOOLS.md)
+schema、調整範例並提交工作流。核准者可從工作流狀態取得待核准步驟 ID，新的核准或駁回事件會記錄核准者身分。[工具清單與操作](BUSINESS_TOOLS.md) · [測試矩陣與壓測數據](BUSINESS_ACCEPTANCE.md)
 
 | 範圍 | 數量與使用契約 |
 | --- | --- |

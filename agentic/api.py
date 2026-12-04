@@ -217,7 +217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         approver = auth.authenticate(request.headers.get("authorization"))
         if run["specification"].get("requester_subject") == approver.subject:
             raise HTTPException(403, "The workflow requester cannot approve their own workflow")
-        if not store.approve(tenant, run_id, step_id, payload.approved, payload.reason):
+        if not store.approve(tenant, run_id, step_id, payload.approved, payload.reason,
+                             approver_subject=approver.subject):
             raise HTTPException(409, "Step is not awaiting approval")
         return {"run_id": run_id, "step_id": step_id, "approved": payload.approved}
 
