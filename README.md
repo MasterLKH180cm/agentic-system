@@ -516,8 +516,12 @@ The first Transformers 5 profile retained 15/16 answerable cases and refused
 9/16 unanswerable cases on the historical holdout. The source-grounded v1 profile is
 also opt-in. A separate bilingual workplace evaluation retained 15/16 answerable
 cases, refused 14/16 unanswerable cases and retained 7/8 paraphrases. The last
-result falls below the required 8/8. The two-service smoke test exercised both
+result falls below the required 8/8. Grounded-v1 passed 6/11 of the original
+quality checks, including 16/16 required refusals. Temporal accuracy fell
+to 0/4 in both generation modes. The two-service smoke test exercised both
 acceptance and refusal with the real pinned scorer. [Cross-project acceptance results](docs/BUSINESS_ACCEPTANCE.md)
+
+For an explicit historical knowledge request, supply a timezone-bearing `as_of` in the `rag.search` step. The worker checks the snapshot returned by RAGs before synthesis. [Historical workflow configuration and provenance](docs/ARCHITECTURE.md#historical-document-search) · [Paired service acceptance](reports/document-history-acceptance.json)
 
 Events expose only fixed outcome/reason/basis values, approved profile IDs,
 bounded counts and validated engine identity. New diagnostic metadata does not
