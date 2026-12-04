@@ -21,6 +21,7 @@ def dashboard_html(config):
     features = config.features
     goal_generation = config.provider == "offline" or features.enabled("model_generation")
     modes = {name: features.enabled(name) and goal_generation for name in ("dag", "agent_loop")}
+    modes["mcp"] = features.enabled("dag") and features.enabled("mcp_client")
     for mode, enabled in modes.items():
         if not enabled:
             html = html.replace(f'<option value="{mode}">', f'<option value="{mode}" disabled>')

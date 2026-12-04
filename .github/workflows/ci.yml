@@ -205,6 +205,14 @@ jobs:
           name: managed-rag-mcp-evidence
           path: reports/testing/managed-rag-mcp.json
           if-no-files-found: error
+      - name: Business tools through actual Agent, RAG, worker and stdio clients
+        run: python tests/e2e_business_tools.py --report reports/testing/business-mcp.json
+      - name: Publish business MCP workflow evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: business-mcp-workflow-evidence
+          path: reports/testing/business-mcp.json
+          if-no-files-found: error
       - name: Real process-loss, cancellation, retry and SSE recovery
         run: python tests/e2e_resilience.py --report reports/testing/resilience-sqlite.json
       - name: Publish SQLite process recovery evidence

@@ -145,7 +145,36 @@ def run(page, services, report, artifacts):
             },
         }])
 
-    run_id = invoke("Browser MCP execution")
+    # Run with a requester identity through the same dashboard that loaded grants.
+    page.locator("#token").fill(services.key)
+    page.locator("#mode").select_option("mcp")
+    page.locator("#tool-load").click()
+    expect(page.locator("#tool-choice option")).to_have_count(2)
+    page.locator("#tool-choice").select_option(label="browser-connection / echo_text")
+    page.locator("#tool-args").fill('{"message":"Browser MCP execution"}')
+    committed = []
+    def lose_reply(route):
+        reply = route.fetch()
+        require(reply.status == 202, "Workflow did not commit")
+        committed.append(reply.json()["id"])
+        route.abort("connectionreset")
+
+    page.route(services.agent_url + "/workflows", lose_reply, times=1)
+    page.locator("#submit").click()
+    expect(page.locator("#notice")).to_contain_text("Submission is unconfirmed")
+    page.locator("#tool-load").click()
+    expect(page.locator("#tool-load")).to_be_enabled()
+    expect(page.locator("#tool-args")).to_have_value('{"message":"Browser MCP execution"}')
+    page.locator("#submit").click()
+    expect(page.locator("#run")).not_to_have_value("")
+    run_id = page.locator("#run").input_value()
+    require(committed == [run_id], "Catalog refresh lost the pending submission identity")
+    page.locator("#token").fill(services.mcp_admin)
+    expect(page.locator("#tool-choice option")).to_have_count(1)
+    expect(page.locator("#tool-args")).to_have_value("{}")
+    page.locator("#mcp-load").click()
+    page.locator("#mcp-selection").select_option("browser-connection")
+    expect(page.locator("#mcp-label")).to_have_value(current["definition"]["label"])
     state = services.finish(run_id)
     require(state["status"] == "completed" and "Browser MCP execution" in json.dumps(state["steps"]),
             "Managed MCP workflow did not execute the real external tool")

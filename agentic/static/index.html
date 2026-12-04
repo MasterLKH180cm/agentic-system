@@ -6,7 +6,12 @@
 </style></head><body>
 <h1>Agentic System</h1><p class="muted">Submit a bounded workflow, follow its execution, and inspect its evidence.</p>
 <section><h2>Connection</h2><label for="token">API credential</label><input id="token" type="password" autocomplete="off" placeholder="Requester or approver token"><p class="muted">The credential stays in this page's memory and is sent in an Authorization header.</p></section>
-<section><h2>New workflow</h2><label for="goal">Goal</label><textarea id="goal" placeholder="What is the session timeout?"></textarea><label for="mode">Execution</label><select id="mode"><option value="dag">Validated workflow</option><option value="agent_loop">Plan, evaluate, and refine</option></select><div><button id="submit">Submit workflow</button></div></section>
+<section><h2>New workflow</h2><label for="goal">Goal</label><textarea id="goal" placeholder="What is the session timeout?"></textarea><label for="mode">Execution</label><select id="mode"><option value="dag">Validated workflow</option><option value="agent_loop">Plan, evaluate, and refine</option><option value="mcp">Call an authorized MCP tool</option></select>
+<div id="tool-panel" hidden><button id="tool-load" class="secondary">Load my tools</button>
+<label for="tool-choice">Connection / tool</label><select id="tool-choice"><option value="">Choose a tool</option></select>
+<p class="muted" id="tool-help" role="status"></p><details><summary>Argument schema</summary><pre id="tool-schema"></pre></details>
+<label for="tool-args">Arguments (JSON)</label><textarea id="tool-args" maxlength="16384" spellcheck="false">{}</textarea></div>
+<div><button id="submit">Submit workflow</button></div></section>
 <section><h2>Inspect a workflow</h2><label for="run">Workflow ID</label><input id="run"><div class="row"><button id="refresh">Refresh status</button><button id="stream">Follow events</button><button id="stop">Stop following</button><button id="cancel">Cancel workflow</button></div><label for="step">Approval step ID</label><input id="step" placeholder="publish"><button id="approve">Approve step</button><button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p></section>
 <section id="mcp-management" aria-labelledby="mcp-heading">
 <h2 id="mcp-heading">MCP connections &amp; permissions</h2>
@@ -153,12 +158,23 @@
   }
 
   function submissionPayload() {
-    return { goal: byId('goal').value, runtime_mode: byId('mode').value };
+    if (byId('mode').value !== 'mcp') return { goal: byId('goal').value, runtime_mode: byId('mode').value };
+    const tool = selectedTool();
+    if (!tool) throw Error('Load your authorized tools and choose one.');
+    let args;
+    try { args = JSON.parse(byId('tool-args').value); }
+    catch { throw Error('Enter valid JSON in Arguments.'); }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Arguments must be a JSON object.');
+    return { goal: byId('goal').value.trim() || 'Call ' + tool.tool, runtime_mode: 'dag',
+      steps: [{id: 'execute', tool: 'mcp.call', args: {connection_id: tool.connection_id, tool: tool.tool, arguments: args}}] };
   }
 
   function clearChangedSubmission() {
-    if (state.submission && (state.submission.token !== byId('token').value.trim() ||
-        state.submission.signature !== JSON.stringify(submissionPayload()))) clearSubmission();
+    if (!state.submission) return;
+    try {
+      if (state.submission.token !== byId('token').value.trim() ||
+          state.submission.signature !== JSON.stringify(submissionPayload())) clearSubmission();
+    } catch { clearSubmission(); }
   }
 
   function submissionFor(owner, payload) {
@@ -295,6 +311,52 @@
       if (state.stream === owner) state.stream = null;
     }
   });
+
+  let myTools = [];
+  function selectedTool() {
+    return byId('tool-choice').value === '' ? null : myTools[Number(byId('tool-choice').value)];
+  }
+  function resetTools() {
+    myTools = [];
+    byId('tool-choice').replaceChildren(new Option('Choose a tool', ''));
+    byId('tool-args').value = '{}';
+    byId('tool-schema').textContent = '';
+    byId('tool-help').textContent = '';
+  }
+  action('tool-load', async owner => {
+    const bindings = await request(owner, '/mcp/bindings');
+    if (!isCurrent(owner)) return;
+    const old = selectedTool();
+    const draft = byId('tool-args').value;
+    resetTools();
+    myTools = bindings;
+    for (const [index, item] of bindings.entries()) {
+      byId('tool-choice').add(new Option(item.connection_id + ' / ' + item.tool, String(index)));
+    }
+    const same = old && bindings.findIndex(t => t.connection_id === old.connection_id && t.tool === old.tool);
+    if (old && same >= 0) {
+      byId('tool-choice').value = String(same);
+      showSelectedTool(draft);
+      return;
+    }
+    clearChangedSubmission();
+    byId('tool-help').textContent = bindings.length ? 'Choose a tool and review its arguments.' :
+      'No tools available. Ask your administrator for a connection and tool grant.';
+  });
+  function showSelectedTool(draft) {
+    const item = selectedTool();
+    byId('tool-args').value = draft ?? JSON.stringify(item?.input_schema?.examples?.[0] || {}, null, 2);
+    byId('tool-schema').textContent = item ? JSON.stringify(item.input_schema, null, 2) : '';
+    byId('tool-help').textContent = item ? item.description +
+      (item.approval_required ? ' · Requires independent approval.' : '') : '';
+    clearChangedSubmission();
+  }
+  byId('tool-choice').addEventListener('change', () => showSelectedTool());
+  byId('tool-args').addEventListener('input', clearChangedSubmission);
+  function showToolPanel() { byId('tool-panel').hidden = byId('mode').value !== 'mcp'; }
+  byId('mode').addEventListener('change', showToolPanel);
+  showToolPanel();
+  byId('token').addEventListener('input', resetTools);
 
   byId('run').addEventListener('input', resetView);
   byId('goal').addEventListener('input', clearChangedSubmission);
