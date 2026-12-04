@@ -2,9 +2,10 @@
 import json
 import math
 import re
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 NAME_PATTERN = r"^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$"
@@ -24,6 +25,22 @@ ALL_TOOLS = EXECUTABLE_TOOLS | {"agent.run"}
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+INSTANT_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
+
+
+def utc_instant(value: str) -> str:
+    if not isinstance(value, str) or re.fullmatch(INSTANT_PATTERN, value) is None:
+        raise ValueError("Historical queries require an ISO date-time with explicit timezone")
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Invalid historical date-time") from exc
+
+
+UTCInstant = Annotated[str, Field(strict=True, pattern=INSTANT_PATTERN, json_schema_extra={"format": "date-time"}),
+                       AfterValidator(utc_instant)]
 
 
 class RowPredicate(StrictModel):
@@ -60,6 +77,7 @@ class SearchArgs(StrictModel):
     top_k: int = Field(default=5, ge=1, le=10)
     row_filters: list[RowPredicate] = Field(default_factory=list, max_length=20)
     aggregate: Aggregation | None = None
+    as_of: UTCInstant | None = None
 
     @model_validator(mode="after")
     def structured_only(self):

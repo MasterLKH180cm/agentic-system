@@ -512,9 +512,16 @@ gates and is not enabled by default**: it refused 9/16 held-out unanswerable
 cases, and admitted hybrid Recall@3 fell from 0.85 to 0.70. See the
 [historical RAG report](https://github.com/MasterLKH180cm/RAGs/blob/f7b76d847cefca23a1142f66bb201d1dc01931ee/reports/admission-verification-qwen-v03.json)
 and the separate [2026-11-23 generation and admission evidence](docs/QWEN_RESULTS_20261123.md).
-The 2026-12-04 Transformers 5 runtime uses a separately calibrated profile.
-It retained 15 of 16 answerable cases and refused 9 of 16 unanswerable cases on
-the frozen holdout. It remains opt-in. See the [cross-project acceptance results](docs/BUSINESS_ACCEPTANCE.md).
+The first Transformers 5 profile retained 15/16 answerable cases and refused
+9/16 unanswerable cases on the historical holdout. The source-grounded v1 profile is
+also opt-in. A separate bilingual workplace evaluation retained 15/16 answerable
+cases, refused 14/16 unanswerable cases and retained 7/8 paraphrases. The last
+result falls below the required 8/8. Grounded-v1 passed 6/11 of the original
+quality checks, including 16/16 required refusals. Temporal accuracy fell
+to 0/4 in both generation modes. The two-service smoke test exercised both
+acceptance and refusal with the real pinned scorer. [Cross-project acceptance results](docs/BUSINESS_ACCEPTANCE.md)
+
+For an explicit historical knowledge request, supply a timezone-bearing `as_of` in the `rag.search` step. The worker checks the snapshot returned by RAGs before synthesis. [Historical workflow configuration and provenance](docs/ARCHITECTURE.md#retrieval-and-synthesis-outcomes) · [Paired service acceptance](reports/document-history-acceptance.json)
 
 Events expose only fixed outcome/reason/basis values, approved profile IDs,
 bounded counts and validated engine identity. New diagnostic metadata does not

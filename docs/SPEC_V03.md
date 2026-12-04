@@ -164,7 +164,30 @@ passage-citation array is empty. `rag.search` preserves this bounded structure;
 any added structured query arguments must reuse the companion API's finite
 predicate/aggregation schemas and tenant filtering, with no generic SQL.
 
+An explicitly scoped structured search carries its confirmed UTC `as_of` into
+each exact observation, including counts of zero with no passage citations.
+Merged and summarized observations retain that instant and the dataset
+revisions. A current search omits it. A verified date can describe the
+snapshot in the answer without authorizing its digits as a numeric result.
+
 ## 5. Typed synthesis and complete budget accounting
+
+### Historical document queries
+
+An explicit `rag.search` step can set `args.as_of` to an RFC 3339 date-time with
+a timezone. The worker forwards the instant in UTC to the tenant's document
+`/query`. Omitting it preserves the ordinary request. Model-generated plans have
+no authority to choose an instant from prose, memory, or retrieved text.
+
+For historical queries the worker requires a matching echoed instant and retains the
+reported local document revision's validity interval. The start is inclusive
+and the end exclusive. An explicit null end denotes an open interval. Missing
+bounds convey unknown validity, including for remote sources. A peer that omits
+the query echo cannot serve an explicitly historical step. The step fails before synthesis.
+Scoped synthesis includes the request instants, available title, revision,
+origin, and verified bounds in the same UTF-8 budget as the source excerpt.
+Admission, quarantine, source authorization and Collections routing keep their
+existing contracts. A matching timestamp alone grants no evidence admission.
 
 For model-backed synthesis, request and validate one JSON object:
 

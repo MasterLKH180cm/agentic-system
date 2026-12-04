@@ -11,13 +11,48 @@ from agentic.admission import (
     CONTRACT_VERSION, REFUSAL_REASONS, RefusalReason, RetrievalAssessment,
     legacy_assessment, normalize_structured, parse_assessment, require_admission,
 )
+from agentic.schemas import utc_instant
 
 
 CITATION = re.compile(r"\[([^\]\n]+)\]")
 SOURCE_ID = re.compile(r"^[a-zA-Z0-9_.:-]{1,200}$")
 
 
-def normalize_citations(value) -> list[dict]:
+SCOPED_SOURCE_FIELDS = ("title", "revision", "origin_source", "origin_chunk_id", "valid_from", "valid_to")
+
+
+def check_revision_interval(source: dict) -> None:
+    start, end = source["valid_from"], source["valid_to"]
+    if (end is not None and start >= end) or any(
+        instant < start or (end is not None and instant >= end) for instant in source["requested_as_of"]
+    ):
+        raise ValueError("Citation revision does not cover the requested instant")
+
+
+def merge_source_scope(previous: dict, current: dict) -> dict:
+    if not previous.get("requested_as_of") and not current.get("requested_as_of"):
+        return current
+    merged = {**current, "requested_as_of": sorted(set(previous.get("requested_as_of", []))
+                                                    | set(current.get("requested_as_of", [])))}
+    if len(merged["requested_as_of"]) > 256:
+        raise ValueError("Invalid historical query scope")
+    for key in SCOPED_SOURCE_FIELDS:
+        if key in previous:
+            if key in current and previous[key] != current[key]:
+                # A subsequent publication may close the same local revision.
+                # Normalization only retains interval bounds for verified local
+                # revisions. All immutable fields must still agree.
+                if key == "valid_to" and (previous[key] is None or current[key] is None):
+                    merged[key] = previous[key] or current[key]
+                    continue
+                raise ValueError("Conflicting historical source metadata")
+            merged[key] = previous[key]
+    if "valid_from" in merged:
+        check_revision_interval(merged)
+    return merged
+
+
+def normalize_citations(value, *, requested_instants: list[str] | None = None) -> list[dict]:
     if not isinstance(value, list) or len(value) > 20:
         raise ValueError("Invalid citation list")
     output = {}
@@ -42,6 +77,17 @@ def normalize_citations(value) -> list[dict]:
                 if type(source[key]) is not int or source[key] < 0:
                     raise ValueError("Invalid source offset")
                 item[key] = source[key]
+        # At the RAG boundary only the caller sets query scope. Revalidate it
+        # from persisted citations when gathering downstream evidence.
+        instants = source.get("requested_as_of", []) if requested_instants is None else requested_instants
+        if not isinstance(instants, list) or len(instants) > 256:
+            raise ValueError("Invalid historical query scope")
+        if instants:
+            item["requested_as_of"] = sorted({utc_instant(instant) for instant in instants})
+            if item.get("origin_source") == "local" and item.get("revision") and {"valid_from", "valid_to"} <= source.keys():
+                item["valid_from"] = utc_instant(source["valid_from"])
+                item["valid_to"] = None if source["valid_to"] is None else utc_instant(source["valid_to"])
+                check_revision_interval(item)
         if source.get("source_run_id") is not None:
             if not isinstance(source["source_run_id"], str) or len(source["source_run_id"]) > 80:
                 raise ValueError("Invalid memory provenance")
@@ -52,7 +98,7 @@ def normalize_citations(value) -> list[dict]:
             item["score"] = source["score"]
         if identifier in output and (output[identifier]["document_id"], output[identifier]["text"]) != (document, item["text"]):
             raise ValueError("Conflicting source identity")
-        output[identifier] = item
+        output[identifier] = merge_source_scope(output[identifier], item) if identifier in output else item
     return list(output.values())
 
 
@@ -61,6 +107,8 @@ def extractive_answer(sources: list[dict], observations: list[dict] | None = Non
     used = 0
     for item in observations or []:
         line = f"{item['step']}: {item.get('expression', 'value')} = {item['value']}"
+        if "as_of" in item:
+            line += f" (as of {item['as_of']})"
         if used + len(line) + 1 <= limit:
             lines.append(line)
             used += len(line) + 1
@@ -97,6 +145,15 @@ def is_refused(result: dict) -> bool:
     retrieval = result.get("retrieval", {})
     return (result.get("outcome") == "insufficient_evidence" or result.get("supported") is False
             or (isinstance(retrieval, dict) and retrieval.get("outcome") == "insufficient_evidence"))
+
+
+def structured_observation(step: str, structured: dict, as_of: str | None) -> dict:
+    aggregate = structured["aggregate"]
+    observation = {"step": step, "kind": "structured", **aggregate,
+                   "expression": aggregate["operation"], "provenance": structured["provenance"]}
+    if as_of is not None:
+        observation["as_of"] = utc_instant(as_of)
+    return observation
 
 
 def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: list | tuple = ()) -> EvidenceBundle:
@@ -182,16 +239,14 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
                 if (short["document_id"] != long["document_id"] or not short.get("text_truncated")
                         or not long["text"].startswith(short["text"])):
                     raise ValueError("Conflicting source identity")
-                source = long
-            bundle.sources[identifier] = source
+                existing, source = short, long
+            bundle.sources[identifier] = merge_source_scope(existing, source) if existing else source
             if source_assessment is not None:
                 bundle.admissions[identifier] = source_assessment
         if structured is not None:
             if assessment is None or assessment["admission"]["basis"] != "structured_exact":
                 raise ValueError("Structured observations require exact admission")
-            aggregate = structured["aggregate"]
-            bundle.observations.append({"step": name, "kind": "structured", **aggregate,
-                                        "expression": aggregate["operation"], "provenance": structured["provenance"]})
+            bundle.observations.append(structured_observation(name, structured, result.get("as_of")))
         if type(result.get("value")) in (int, float) and math.isfinite(result["value"]):
             bundle.observations.append({"step": name, "kind": "arithmetic", "value": result["value"],
                                         "expression": str(result.get("expression", "value"))[:120]})
@@ -201,8 +256,7 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
             if observation["kind"] == "structured":
                 value = normalize_structured({"aggregate": {key: observation.get(key) for key in (
                     "operation", "field", "value", "matched_rows")}, "provenance": observation.get("provenance")})
-                bundle.observations.append({"step": name, "kind": "structured", **value["aggregate"],
-                                            "expression": value["aggregate"]["operation"], "provenance": value["provenance"]})
+                bundle.observations.append(structured_observation(name, value, observation.get("as_of")))
             else:
                 if type(observation.get("value")) not in (int, float) or not math.isfinite(observation["value"]):
                     raise ValueError("Invalid inherited arithmetic value")
@@ -230,6 +284,8 @@ def pack_evidence(question: str, inputs: dict | EvidenceBundle, limit: int = 140
         excerpt = source["text"][:2000]
         while excerpt:
             candidate = {"chunk_id": source["chunk_id"], "document_id": source["document_id"], "text": excerpt}
+            if source.get("requested_as_of"):
+                candidate.update({key: source[key] for key in ("requested_as_of", *SCOPED_SOURCE_FIELDS) if key in source})
             trial = {**payload, "sources": [*payload["sources"], candidate]}
             if len(encode_json(trial).encode("utf-8")) <= limit:
                 payload = trial
@@ -335,9 +391,24 @@ def refusal_result(reason: str, *, stop_reason: str = "no_usable_evidence") -> d
             "citations": [], "observations": [], "evidence_contract_version": CONTRACT_VERSION}
 
 
+def claimed_numbers(text: str, sources: list[dict], observations: list[dict]) -> set[str]:
+    # Exact dates in a verified interval can be cited. Their digits alone must
+    # never support a different quantity (such as a refund amount of 2025).
+    dates = {date for source in sources if source.get("requested_as_of") and "valid_from" in source
+             for instant in [source["valid_from"], source.get("valid_to"), *source["requested_as_of"]]
+             if instant for date in (instant, instant[:10])}
+    for observation in observations:
+        if observation.get("kind") == "structured" and "as_of" in observation:
+            instant = observation["as_of"]
+            dates.update((instant, instant[:10]))
+    for date in sorted(dates, key=len, reverse=True):
+        text = re.sub(r"(?<![\d-])" + re.escape(date) + r"(?![\dT-])", " ", text)
+    return set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", text))
+
+
 def validate_synthesis(answer: str, sources: list[dict], observations: list[dict]) -> list[dict]:
     cited = validate_answer_citations(answer, sources)
-    claimed = set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", CITATION.sub("", answer)))
+    claimed = claimed_numbers(CITATION.sub("", answer), cited, observations)
     available = "\n".join(source["text"] for source in cited)
     available += "\n" + "\n".join(str(item["value"]) + " " + item.get("expression", "") + " " + item["step"]
                                     for item in observations)

@@ -1,0 +1,53 @@
+{
+  "schema_version": "agent-admission-http-verification-v1",
+  "status": "passed",
+  "measured_at": "2026-12-04T10:48:17.704573+00:00",
+  "profile_id": "a45a2a08624edafecead5d1f8bbb8aa0ea2c29f7a0f76d7392ba6d80e9049b3b",
+  "profile_file_sha256": "aefd69b4030ed86fe7c84af575c6968036b439e27ecc320dbbd73886c08b49bf",
+  "basis": "calibrated_answerability",
+  "frozen_threshold": 13.5,
+  "calibration_cases_digest": "7f655a11c85d4d87b5b295e24bef879848d298dddd34822dc296bfbeed13ee42",
+  "cases": [
+    {
+      "case_id": "cal-en-apiary-positive-literal",
+      "outcome": "success",
+      "profile_id": "a45a2a08624edafecead5d1f8bbb8aa0ea2c29f7a0f76d7392ba6d80e9049b3b",
+      "basis": "calibrated_answerability",
+      "score": 27.625,
+      "threshold": 13.5,
+      "candidate_source_ids": [
+        "d1e95c75701fbd67d56b0062bb8ac359"
+      ],
+      "usable_source_ids": [
+        "d1e95c75701fbd67d56b0062bb8ac359"
+      ],
+      "agent_status": "completed",
+      "synthesis_http_calls": 1,
+      "model_usage_records": 1,
+      "safe_events": true,
+      "terminal_rest_sse_and_both_mcp": true
+    },
+    {
+      "case_id": "cal-en-apiary-negative-missing-field",
+      "outcome": "insufficient_evidence",
+      "profile_id": "a45a2a08624edafecead5d1f8bbb8aa0ea2c29f7a0f76d7392ba6d80e9049b3b",
+      "basis": "calibrated_answerability",
+      "score": -11.5,
+      "threshold": 13.5,
+      "candidate_source_ids": [
+        "0b4e7cb9ba91d63ab3474a5d2783cb4a"
+      ],
+      "usable_source_ids": [],
+      "agent_status": "failed",
+      "synthesis_http_calls": 0,
+      "model_usage_records": 0,
+      "safe_events": true,
+      "terminal_rest_sse_and_both_mcp": true
+    }
+  ],
+  "scope": "Two frozen calibration cases exercise the integration contract; no quality, calibration, or model-selection claim",
+  "admission": "actual pinned local Qwen inference with verified profile/runtime/artifact identity",
+  "synthesis": "explicit deterministic local HTTP fixture, not a live generation model",
+  "live_paid_provider": false,
+  "elapsed_seconds": 59.727
+}

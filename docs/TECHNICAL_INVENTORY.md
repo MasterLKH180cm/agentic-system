@@ -333,3 +333,8 @@ priority scheduler、autoscaler、exactly-once 外部效果、可證明語意真
 
 維護本清單時，先修改 [規格](TECHNICAL_INVENTORY_SPEC.md)，核對相關實作，
 再更新變更 PR 的驗證結果；不要把舊報告的通過數套用到不同 source revision。
+
+
+### 研究環境相容性
+
+Agentic 的 worker、HTTP 和 MCP 接收 RAGs 的來源、引用與證據判定。模型權重、embedding、tokenizer、證據評分門檻，以及各研究套件的獨立環境由 RAGs 維護。RAGs 對六份鎖檔做套件公告比對；兩專案透過固定 Git commit 的 CI 驗證工作流。[RAGs 研究版本與驗收](https://github.com/MasterLKH180cm/RAGs/blob/master/docs/RESEARCH_REMEDIATION_RESULTS.md) · [跨服務測試](BUSINESS_ACCEPTANCE.md)

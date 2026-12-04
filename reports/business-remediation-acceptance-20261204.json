@@ -1,0 +1,603 @@
+{
+  "scope": "Local synthetic business acceptance, SQLite, loopback HTTP, independent workers, stdio MCP, and Chromium. All financial and stock data are fixtures.",
+  "unit_and_local_integration": {
+    "tests": 1353,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "business_tools": {
+    "passed": true,
+    "checks": [
+      "Generated target, real discovery, selective grants, caller-specific catalog and effect policies",
+      "Real MCP client lists grants, submits/retries a persisted workflow and reads the worker's reorder plan",
+      "Independent approval gates a real warehouse receipt; fresh subprocess reads durable stock",
+      "Cross-tenant submission and result access denied; manager and requester cannot approve a write",
+      "Approved ERP purchase request and status read through a fresh worker-managed MCP session",
+      "Managed company knowledge tool returns original text and citation with an mcp_reader key",
+      "Revocation immediately hides the business connection and denies fresh calls"
+    ],
+    "cleanup_verified": true,
+    "elapsed_seconds": 10.53,
+    "measured_at": "2026-12-04T10:42:46.968564+00:00"
+  },
+  "managed_knowledge": {
+    "passed": true,
+    "checks": [
+      "Dedicated mcp_reader upstream credential has only read/query/MCP and denies writes/model generation",
+      "Actual rags.mcp_server subprocess discovery via managed Agent API",
+      "Actual worker mcp.call -> RAG stdio -> authenticated RAG /query with generate:false",
+      "Returned fixture text and original session-policy source preserved inside external MCP result",
+      "Actual list_knowledge_documents call uses the same dedicated mcp_reader credential",
+      "Cross-tenant target discovery, connection lookup, execution and result access denied",
+      "Independent tenant-bound RAG credential cannot retrieve the fixture source",
+      "Hot disable immediately rejects new submissions and a queued pinned call on the existing worker",
+      "Configuration audit records actor/action/revision without tool contents"
+    ],
+    "cleanup_verified": true,
+    "elapsed_seconds": 4.783,
+    "measured_at": "2026-12-04T10:45:39.699399+00:00"
+  },
+  "personal_mock_uat": {
+    "participants": "simulated user roles",
+    "passed": true,
+    "checks": [
+      {
+        "task": "Recover from an incomplete invoice",
+        "observed": {
+          "rejected": true
+        },
+        "passed": true
+      },
+      {
+        "task": "Find the first 30-minute meeting slot on each side of a busy hour.",
+        "observed": {
+          "role": "Office coordinator",
+          "tool": "calendar_find_slots",
+          "domain": "office",
+          "result": {
+            "slots": [
+              {
+                "start_minute": 480,
+                "end_minute": 510
+              },
+              {
+                "start_minute": 590,
+                "end_minute": 620
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Check exactly which delivery instruction changed.",
+        "observed": {
+          "role": "Document controller",
+          "tool": "compare_document_versions",
+          "domain": "documents",
+          "result": {
+            "changes": [
+              {
+                "change": "replace",
+                "previous_range": [
+                  1,
+                  2
+                ],
+                "revised_range": [
+                  1,
+                  2
+                ],
+                "old_text": "週一送至台北。\n",
+                "new_text": "週五送至台北。\n"
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Identify the remaining reviewer after the department head has signed.",
+        "observed": {
+          "role": "Administrative coordinator",
+          "tool": "approval_readiness",
+          "domain": "administration",
+          "result": {
+            "checklist_status": "awaiting_review",
+            "pending_roles": [
+              "財務"
+            ],
+            "rejected_roles": []
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Schedule equipment handoff three calendar days before January 2.",
+        "observed": {
+          "role": "HR coordinator",
+          "tool": "onboarding_schedule",
+          "domain": "hr",
+          "result": {
+            "schedule": [
+              {
+                "due_date": "2026-12-30",
+                "task": "備妥設備",
+                "owner": "IT"
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Decide whether the release can proceed with one failed and one untested requirement.",
+        "observed": {
+          "role": "Release engineer",
+          "tool": "acceptance_coverage",
+          "domain": "software",
+          "result": {
+            "all_passed": false,
+            "requirements": [
+              {
+                "requirement": "R-1",
+                "status": "failed",
+                "tests": {
+                  "T1": "passed",
+                  "T2": "failed"
+                }
+              },
+              {
+                "requirement": "R-2",
+                "status": "uncovered",
+                "tests": {}
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Flag an overdue notice while retaining its clause and owner.",
+        "observed": {
+          "role": "Contract administrator",
+          "tool": "contract_deadlines",
+          "domain": "legal",
+          "result": {
+            "overdue_count": 1,
+            "obligations": [
+              {
+                "clause": "7(b)",
+                "obligation": "提交驗收通知",
+                "owner": "採購",
+                "due_date": "2026-12-02",
+                "days_to_due": -2,
+                "status": "overdue"
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Prioritize a critical ticket due today while keeping an overdue low-priority ticket visible.",
+        "observed": {
+          "role": "Service desk supervisor",
+          "tool": "service_queue",
+          "domain": "service",
+          "result": {
+            "queue": [
+              {
+                "ticket_id": "INC-2",
+                "urgency": "critical",
+                "target_date": "2026-12-04",
+                "owner": "Sam",
+                "overdue": false
+              },
+              {
+                "ticket_id": "INC-1",
+                "urgency": "low",
+                "target_date": "2026-12-03",
+                "owner": "Sam",
+                "overdue": true
+              }
+            ],
+            "load_by_owner": {
+              "Sam": 2
+            }
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Check three USD 25.00 items with a 10% discount and 5% tax.",
+        "observed": {
+          "role": "Accounts payable clerk",
+          "tool": "calculate_invoice_totals",
+          "domain": "accounting",
+          "result": {
+            "currency": "USD",
+            "subtotal_minor": 7500,
+            "discount_minor": 750,
+            "net_minor": 6750,
+            "tax_minor": 338,
+            "total_minor": 7088
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Choose the cheapest delivered offer for five units, accounting for pack size.",
+        "observed": {
+          "role": "Buyer",
+          "tool": "compare_supplier_offers",
+          "domain": "procurement",
+          "result": {
+            "offers": [
+              {
+                "supplier": "B",
+                "order_units": 5,
+                "extra_units": 0,
+                "total_minor": 575
+              },
+              {
+                "supplier": "A",
+                "order_units": 6,
+                "extra_units": 1,
+                "total_minor": 610
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Cover three days of demand, taking reservations and pack size into account.",
+        "observed": {
+          "role": "Inventory planner",
+          "tool": "plan_stock_reorder",
+          "domain": "warehouse",
+          "result": {
+            "inventory_position": 6,
+            "target_stock": 14,
+            "shortfall": 8,
+            "order_quantity": 9,
+            "packs": 3
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Split seven units between two orders by due date and identify the backorder.",
+        "observed": {
+          "role": "Dispatch planner",
+          "tool": "allocate_order_stock",
+          "domain": "logistics",
+          "result": {
+            "available_after": 0,
+            "allocations": [
+              {
+                "order_id": "SO-A",
+                "due_date": "2026-12-04",
+                "allocated_units": 3,
+                "backorder_units": 0
+              },
+              {
+                "order_id": "SO-B",
+                "due_date": "2026-12-05",
+                "allocated_units": 4,
+                "backorder_units": 1
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Prepare four kits using a whole-pack order for bolts.",
+        "observed": {
+          "role": "Production planner",
+          "tool": "plan_material_requirements",
+          "domain": "erp",
+          "result": {
+            "components": [
+              {
+                "sku": "BOLT",
+                "gross_units": 12,
+                "short_units": 6,
+                "order_units": 8
+              }
+            ]
+          }
+        },
+        "passed": true
+      },
+      {
+        "task": "Project the weighted value of two equal sales opportunities at 25% and 60%.",
+        "observed": {
+          "role": "Sales operations analyst",
+          "tool": "forecast_sales_pipeline",
+          "domain": "sales",
+          "result": {
+            "gross_minor": 20000,
+            "weighted_minor": 8500
+          }
+        },
+        "passed": true
+      }
+    ],
+    "catalog_size": 19,
+    "elapsed_seconds": 1.412,
+    "measured_at": "2026-12-04T10:42:48.656407+00:00"
+  },
+  "dashboard_mock_uat": {
+    "participants": "simulated user roles",
+    "passed": true,
+    "checks": [
+      {
+        "task": "New employee finds the no-grant guidance and their own identity",
+        "observed": {
+          "tools": 0
+        },
+        "passed": true
+      },
+      {
+        "task": "Administrator grants two stock tools and company policy search",
+        "observed": {
+          "visible_tools": 3
+        },
+        "passed": true
+      },
+      {
+        "task": "Clerk corrects invalid input and confirms stock is unchanged before approval",
+        "observed": {
+          "status": "waiting_approval",
+          "on_hand": 0
+        },
+        "passed": true
+      },
+      {
+        "task": "Independent supervisor approves the verified receipt and clerk confirms a fresh balance",
+        "observed": {
+          "approved_step": "execute",
+          "on_hand": 10
+        },
+        "passed": true
+      },
+      {
+        "task": "Employee retrieves the internal session policy and verifies the source document",
+        "observed": {
+          "source": "session-policy",
+          "inactivity_minutes": 30
+        },
+        "passed": true
+      },
+      {
+        "task": "Employee in a second tenant cannot view the first tenant's receipt",
+        "observed": {
+          "result_visible": false
+        },
+        "passed": true
+      }
+    ],
+    "browser_version": "152.0.7977.0",
+    "elapsed_seconds": 14.689,
+    "measured_at": "2026-12-04T10:43:09.003868+00:00"
+  },
+  "workflow_load": {
+    "schema_version": "business-workflow-burst-v1",
+    "passed": true,
+    "clients": 8,
+    "worker_processes": 2,
+    "transport": "loopback HTTP and stdio",
+    "storage": "SQLite",
+    "submitted_http_requests": 24,
+    "distinct_workflows": 12,
+    "verified_completed": 12,
+    "http_errors": 0,
+    "workflow_errors": 0,
+    "submit_latency_ms": {
+      "p50": 58.02,
+      "p95": 93.92,
+      "p99": 107.92,
+      "p100": 107.92
+    },
+    "first_submission_to_observed_completion_ms": {
+      "p50": 2478.88,
+      "p95": 4429.76,
+      "p99": 4429.76,
+      "p100": 4429.76
+    },
+    "submission_to_last_observed_completion_s": 4.531,
+    "completed_workflows_per_second": 2.65,
+    "cleanup_verified": true,
+    "measured_at": "2026-12-04T10:43:02.331142+00:00"
+  },
+  "journal_stress": {
+    "started_at_utc": "2026-12-04T10:43:03.122682+00:00",
+    "environment": {
+      "python": "3.12.16",
+      "platform": "Linux",
+      "architecture": "x86_64",
+      "sqlite": "3.53.1",
+      "mcp_sdk": "1.30.0",
+      "cpu_affinity_count": 9,
+      "journal_sha256": "f8528e5f983b016f915f7b45c78ef797e90bcad8f528c0aeefad40673dd1e2eb",
+      "harness_sha256": "f98da03e0efe0570d8fd551bc05b25487ca5b9c4c5208c2f20cd8b301d899dca"
+    },
+    "seed": 7919,
+    "tenants": [
+      "north",
+      "south"
+    ],
+    "scope": "Synthetic, single-host, temporary on-disk SQLite file shared by spawned processes. Real tool functions and SDK request metadata. Excludes MCP transport, API and external systems.",
+    "measurement": "Shared host without CPU or I/O isolation. Nearest-rank percentiles include context construction and the tool call, excluding queue wait. Wall time includes queueing, IPC and phase barriers, excluding process startup, shutdown and final audit.",
+    "acceptance": "Exact state and output checks determine pass/fail. No speed threshold.",
+    "profiles": [
+      {
+        "workers": 1,
+        "worker_processes_observed": 1,
+        "orders_per_tenant": 48,
+        "logical_operations_planned": 770,
+        "logical_operations_completed": 770,
+        "logical_writes": 482,
+        "logical_reads": 288,
+        "attempts": 1252,
+        "successful_attempts": 1252,
+        "duplicate_write_attempts_planned": 482,
+        "attempts_by_tool": {
+          "erp_create_purchase_request": 192,
+          "erp_purchase_request_status": 192,
+          "erp_update_purchase_status": 384,
+          "warehouse_record_movement": 388,
+          "warehouse_stock_balance": 96
+        },
+        "errors_by_type_and_message": {},
+        "incorrect_responses": {},
+        "elapsed_seconds": 0.496272,
+        "attempts_per_second": 2522.81,
+        "attempt_latency_ms": {
+          "p50": 0.199,
+          "p95": 0.406,
+          "p99": 0.837,
+          "max": 2.382
+        },
+        "observed_journal": {
+          "stock_rows_exact": true,
+          "purchase_rows_exact": true,
+          "receipts_match_returned_results": true,
+          "sqlite_integrity_ok": true,
+          "stock_by_tenant": {
+            "north": 384,
+            "south": 433
+          },
+          "purchase_status_counts": {
+            "cancelled": 24,
+            "received": 72
+          },
+          "durable_receipt_count": 482
+        },
+        "checks": {
+          "planned_workload_delivered": true,
+          "every_attempt_succeeded": true,
+          "every_response_correct": true,
+          "all_workers_ran_calls": true,
+          "all_logical_reads_and_writes_completed": true,
+          "exactly_one_durable_receipt_per_logical_write": true,
+          "final_inventory_purchase_and_integrity": true
+        },
+        "passed": true
+      },
+      {
+        "workers": 4,
+        "worker_processes_observed": 4,
+        "orders_per_tenant": 48,
+        "logical_operations_planned": 770,
+        "logical_operations_completed": 770,
+        "logical_writes": 482,
+        "logical_reads": 288,
+        "attempts": 1252,
+        "successful_attempts": 1252,
+        "duplicate_write_attempts_planned": 482,
+        "attempts_by_tool": {
+          "erp_create_purchase_request": 192,
+          "erp_purchase_request_status": 192,
+          "erp_update_purchase_status": 384,
+          "warehouse_record_movement": 388,
+          "warehouse_stock_balance": 96
+        },
+        "errors_by_type_and_message": {},
+        "incorrect_responses": {},
+        "elapsed_seconds": 0.4563,
+        "attempts_per_second": 2743.81,
+        "attempt_latency_ms": {
+          "p50": 0.246,
+          "p95": 3.781,
+          "p99": 18.951,
+          "max": 129.36
+        },
+        "observed_journal": {
+          "stock_rows_exact": true,
+          "purchase_rows_exact": true,
+          "receipts_match_returned_results": true,
+          "sqlite_integrity_ok": true,
+          "stock_by_tenant": {
+            "north": 384,
+            "south": 433
+          },
+          "purchase_status_counts": {
+            "cancelled": 24,
+            "received": 72
+          },
+          "durable_receipt_count": 482
+        },
+        "checks": {
+          "planned_workload_delivered": true,
+          "every_attempt_succeeded": true,
+          "every_response_correct": true,
+          "all_workers_ran_calls": true,
+          "all_logical_reads_and_writes_completed": true,
+          "exactly_one_durable_receipt_per_logical_write": true,
+          "final_inventory_purchase_and_integrity": true
+        },
+        "passed": true
+      },
+      {
+        "workers": 8,
+        "worker_processes_observed": 8,
+        "orders_per_tenant": 48,
+        "logical_operations_planned": 770,
+        "logical_operations_completed": 770,
+        "logical_writes": 482,
+        "logical_reads": 288,
+        "attempts": 1252,
+        "successful_attempts": 1252,
+        "duplicate_write_attempts_planned": 482,
+        "attempts_by_tool": {
+          "erp_create_purchase_request": 192,
+          "erp_purchase_request_status": 192,
+          "erp_update_purchase_status": 384,
+          "warehouse_record_movement": 388,
+          "warehouse_stock_balance": 96
+        },
+        "errors_by_type_and_message": {},
+        "incorrect_responses": {},
+        "elapsed_seconds": 0.554075,
+        "attempts_per_second": 2259.62,
+        "attempt_latency_ms": {
+          "p50": 0.297,
+          "p95": 10.662,
+          "p99": 55.194,
+          "max": 181.478
+        },
+        "observed_journal": {
+          "stock_rows_exact": true,
+          "purchase_rows_exact": true,
+          "receipts_match_returned_results": true,
+          "sqlite_integrity_ok": true,
+          "stock_by_tenant": {
+            "north": 384,
+            "south": 433
+          },
+          "purchase_status_counts": {
+            "cancelled": 24,
+            "received": 72
+          },
+          "durable_receipt_count": 482
+        },
+        "checks": {
+          "planned_workload_delivered": true,
+          "every_attempt_succeeded": true,
+          "every_response_correct": true,
+          "all_workers_ran_calls": true,
+          "all_logical_reads_and_writes_completed": true,
+          "exactly_one_durable_receipt_per_logical_write": true,
+          "final_inventory_purchase_and_integrity": true
+        },
+        "passed": true
+      }
+    ],
+    "passed": true,
+    "finished_at_utc": "2026-12-04T10:43:07.904269+00:00"
+  }
+}

@@ -45,7 +45,7 @@ RAGs 的獨立研究環境透過專用 requirements 和安裝腳本建立。以�
 | Self-RAG 離線轉換 | Transformers 4.57.6 | 6 |
 | Microsoft GraphRAG／LightRAG | 兩者均為 Pillow 13.0.0 | 每套各 0 |
 
-CRAG 已升至 Transformers 5.15.1，對該版本重查為 0 筆。RAPTOR、HippoRAG 及 Self-RAG 離線轉換的原固定版本仍有對應公告，依部署使用情況另行管理。[研究版本及逐筆公告](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/research-transformers-advisories-20261204.json) · [應用與容器鎖檔紀錄](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/optional-runtime-audit-20261204.json)
+後續已將 RAPTOR、HippoRAG、Self-RAG 轉換器與 CRAG 全數升至 Transformers 5.15.1。CRAG 同時移除未使用的 Accelerate。Microsoft GraphRAG 的相容套件保留上游演算法並更新 LiteLLM、NLTK。六份研究鎖檔逐一核對公開 OSV 公告後均為零筆命中。[六份研究鎖檔的查詢時間、版本數與 SHA-256](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/research-runtime-osv-20261204.json) · [研究版本及逐筆公告](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/research-transformers-advisories-20261204.json) · [應用與容器鎖檔紀錄](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/optional-runtime-audit-20261204.json)
 
 在每個專案根目錄可重跑全部鎖定選項，或只比對部署所用的 extras。以下指令會保留該專案的基礎依賴及 MCP，其他選項從 pyproject 動態取得。
 

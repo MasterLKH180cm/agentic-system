@@ -12,7 +12,7 @@ from agentic.model import ModelGateway
 from agentic.mcp_management import MCPConfigurationError, MCPContractError, MCPToolError
 from agentic.store import BudgetExceeded, LeaseLost, Store, deadline_result
 from agentic.telemetry import get_telemetry, span
-from agentic.tools import Tools
+from agentic.tools import HistoricalScopeError, Tools
 
 
 LOG = logging.getLogger(__name__)
@@ -86,6 +86,8 @@ class Worker:
                 # explicit business rejection cannot repair it. Only genuine
                 # transport failures retain the bounded idempotent retry policy.
                 await run_sync(self.store.fail, job, type(exc).__name__ + ": MCP operation rejected", terminal=True)
+            except HistoricalScopeError:
+                await run_sync(self.store.fail, job, "Historical search requires RAG to confirm the requested as_of", terminal=True)
             except Exception as exc:
                 # Exceptions may carry provider bodies or secrets. Persist only type.
                 error = type(exc).__name__ + ": tool execution failed"

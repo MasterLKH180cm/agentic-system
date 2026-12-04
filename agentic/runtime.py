@@ -5,7 +5,7 @@ import re
 
 from agentic.control import ControlPlane
 from agentic.admission import CONTRACT_VERSION, REFUSAL_REASONS, safe_metadata
-from agentic.evidence import CITATION, collect_evidence, is_refused
+from agentic.evidence import CITATION, claimed_numbers, collect_evidence, is_refused
 from agentic.memory import terms
 from agentic.planner import plan
 from agentic.schemas import Step
@@ -56,7 +56,7 @@ def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dic
         return {**result, "reason": "unknown_citation"}
     sources = [bundle.sources[key] for key in refs if bundle.sources[key]["text"].strip()]
     answer_text = CITATION.sub("", answer)
-    answer_numbers = set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", answer_text))
+    answer_numbers = claimed_numbers(answer_text, sources, bundle.observations)
     observation_text = "\n".join(str(item["value"]) + " " + item.get("expression", "") + " " + item["step"]
                                  for item in bundle.observations)
     exact_numbers = set(re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", observation_text))

@@ -376,3 +376,15 @@ async def test_root_extras_and_ambiguous_json_are_rejected_without_cleaning(resp
 def test_schema_builder_cannot_advertise_internal_or_unregistered_tools(allowed):
     with pytest.raises(ValueError, match="allowed executable tools"):
         plan_response_schema(allowed)
+
+
+@pytest.mark.unit
+async def test_planner_cannot_invent_historical_scope_from_prose():
+    from agentic.schemas import SearchArgs
+    assert 'as_of' in SearchArgs.model_json_schema()['properties']
+    schema = plan_response_schema({'rag.search'})['$defs']['rag_search_args']
+    assert all('as_of' not in alternative['properties'] for alternative in schema['anyOf'])
+    invented = retrieval_plan()
+    invented['steps'][0]['args']['as_of'] = '2031-01-01T00:00:00Z'
+    with pytest.raises(ValueError, match='invalid or unsafe'):
+        await plan('Summarize the January policy.', CapturingModel(invented))

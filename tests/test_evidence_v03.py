@@ -291,13 +291,17 @@ async def test_required_admission_uses_profile_not_supported_true(system, monkey
             await tools.execute(job, {})
 
 
-def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatch):
+@pytest.mark.parametrize("historical", [False, True])
+def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatch, historical):
     client, store, tools, _ = system
     data = reply(sources=[], structured=zero_result())
     data["mode_used"] = "structured"
+    at = "2030-01-01T00:00:00.000000+00:00"
+    scope = {"as_of": at} if historical else {}
+    data.update(scope)
     calls = rag_fixture(monkeypatch, [data])
     run = submit(client, goal="Count completed orders", steps=[
-        {"id": "read", "tool": "rag.search", "args": {"mode": "structured",
+        {"id": "read", "tool": "rag.search", "args": {"mode": "structured", **scope,
             "row_filters": [{"field": "state", "op": "eq", "value": "completed"}], "aggregate": {"operation": "count"}}},
         {"id": "answer", "tool": "model.summarize", "depends_on": ["read"]},
     ])
@@ -309,6 +313,19 @@ def test_structured_zero_is_evidence_with_complete_provenance(system, monkeypatc
     result = final["steps"][1]["result"]
     assert result["observations"][0]["value"] == 0 and result["citations"] == []
     assert result["observations"][0]["provenance"]["datasets"][0]["document_id"] == "orders"
+    packed, _, inherited = pack_evidence("Count orders", {"summary": result})
+    assert json.loads(packed)["observations"] == inherited
+    if historical:
+        assert inherited[0]["as_of"] == result["observations"][0]["as_of"] == at
+        assert at in result["answer"]
+        from agentic.evidence import validate_synthesis
+        validate_synthesis("As of 2030-01-01 there were 0 completed orders.", [], inherited)
+        with pytest.raises(ValueError, match="unsupported numeric"):
+            validate_synthesis("There were 2030 completed orders.", [], inherited)
+        with pytest.raises(ValueError):
+            collect_evidence({"summary": {"observations": [{**inherited[0], "as_of": "yesterday"}]}})
+    else:
+        assert "as_of" not in inherited[0]
     assert calls[0]["aggregate"] == {"operation": "count", "field": None}
     obs = {"read": {"tool": "rag.search", "result": final["steps"][0]["result"]},
            "answer": {"tool": "model.summarize", "result": result}}
@@ -488,3 +505,83 @@ def test_refusal_round_exhaustion_retains_typed_last_reason(system, monkeypatch)
     assert result["stop_reason"] == "rounds_exhausted"
     assert result["last_refusal_reason"] == "below_admission_threshold"
     assert result["citations"] == [] and len(calls) == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('echo', [None, '2032-06-01T00:00:00Z', '2031-06-01'])
+async def test_historical_query_rejects_unconfirmed_peers(system, monkeypatch, echo):
+    from agentic.tools import HistoricalScopeError
+
+    _, _, tools, _ = system
+    data = reply()
+    if echo is not None:
+        data['as_of'] = echo
+    calls = rag_fixture(monkeypatch, [data])
+    with pytest.raises(HistoricalScopeError):
+        await tools.execute({'tool': 'rag.search', 'tenant': 'a', 'run_id': 'fixture', 'goal': 'Find policy',
+                             'args': {'as_of': '2031-06-01T08:00:00+08:00'}}, {})
+    assert calls[0]['as_of'] == '2031-06-01T00:00:00.000000+00:00'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('instant', ['2031-06-01', '2031-06-01T00:00:00', '2031-02-30T00:00:00Z',
+                                     '2031-01-01T00:00:00+01:99', 123, True, 'yesterday'])
+def test_explicit_lookup_requires_a_timestamp_with_offset(instant):
+    from agentic.schemas import SearchArgs
+    with pytest.raises(ValueError):
+        SearchArgs(as_of=instant)
+
+
+@pytest.mark.unit
+def test_explicit_scope_and_provenance_survive_packing_without_changing_ordinary_wire():
+    from agentic.evidence import normalize_citations, validate_synthesis
+    q = 'What is the session timeout?'
+    start, scope, end = '2030-01-01T00:00:00Z', '2031-01-01T00:00:00Z', '2032-01-01T00:00:00Z'
+    source = {**SOURCE, 'origin_source': 'local', 'title': 'Canonical policy', 'revision': 'r2',
+              'valid_from': start, 'valid_to': end, 'requested_as_of': ['2040-01-01T00:00:00Z']}
+    # Transport extras cannot grant a historical scope to an ordinary call.
+    current, = normalize_citations([source], requested_instants=[])
+    ordinary, _, _ = pack_evidence(q, {'read': {'citations': [current]}})
+    assert json.loads(ordinary)['sources'] == [SOURCE]
+    scoped, = normalize_citations([source], requested_instants=[scope])
+    first, = normalize_citations([source], requested_instants=[start])
+    inputs = {'first': {'citations': [first]}, 'second': {'citations': [scoped]}}
+    encoded, citations, _ = pack_evidence(q, inputs)
+    entry, = json.loads(encoded)['sources']
+    assert entry['title'] == 'Canonical policy' and entry['revision'] == 'r2'
+    assert len(entry['requested_as_of']) == 2 and entry['valid_from'] == '2030-01-01T00:00:00.000000+00:00'
+    limited, unusable, _ = pack_evidence(q, inputs, len(ordinary.encode()))
+    assert not unusable and not json.loads(limited)['sources']
+    validate_synthesis('The interval begins 2030-01-01. Session timeout is 30 minutes [c1]', citations, [])
+    with pytest.raises(ValueError, match='unsupported numeric'):
+        validate_synthesis('The session timeout is 2030 minutes [c1]', citations, [])
+    with pytest.raises(ValueError, match='Conflicting historical'):
+        collect_evidence({**inputs, 'wrong': {'citations': [{**scoped, 'revision': 'changed'}]}})
+    for invalid in [{**source, 'valid_from': end}, {**source, 'valid_to': scope}, {**source, 'valid_from': 'invalid'}]:
+        with pytest.raises(ValueError):
+            normalize_citations([invalid], requested_instants=[scope])
+    for partial in [{k:v for k,v in source.items() if k != 'valid_to'}, {**source, 'origin_source':'remote'}]:
+        item, = normalize_citations([partial], requested_instants=[scope])
+        assert 'valid_from' not in item and 'valid_to' not in item
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reverse", [False, True])
+def test_historical_reads_reconcile_a_newly_closed_revision(reverse):
+    from agentic.evidence import normalize_citations
+
+    source = {**SOURCE, "origin_source": "local", "revision": "r1", "valid_from": "2020-01-01T00:00:00Z"}
+    opened, = normalize_citations([{**source, "valid_to": None}], requested_instants=["2021-01-01T00:00:00Z"])
+    closed, = normalize_citations([{**source, "valid_to": "2024-01-01T00:00:00Z"}],
+                                  requested_instants=["2022-01-01T00:00:00Z"])
+    reads = [opened, closed]
+    if reverse:
+        reads.reverse()
+    merged, = normalize_citations(reads)
+    assert merged["valid_to"] == closed["valid_to"]
+    assert merged["requested_as_of"] == opened["requested_as_of"] + closed["requested_as_of"]
+
+    with pytest.raises(ValueError, match="does not cover"):
+        normalize_citations([{**opened, "requested_as_of": [closed["valid_to"]]}, closed])
+    with pytest.raises(ValueError, match="Conflicting historical"):
+        normalize_citations([closed, {**closed, "valid_to": "2025-01-01T00:00:00Z"}])
