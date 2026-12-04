@@ -1,8 +1,8 @@
 {
   "schema_version": "mixed-tenant-queue-v1",
   "agent": {
-    "commit": "5628d2291aa78da1d61b0cef00796e78e6b4744b",
-    "python_source_sha256": "7f09d8aa0b9881dcfcf8aa66c1802e348dbb76df52bfb55b361d1be6257a6fb4"
+    "commit": "434f3b3444637e699ef801d97f7e98e916efa53c",
+    "python_source_sha256": "e9f68ca83470059a46cff55917fc420de1d5540a57e66023a3262f359c58a649"
   },
   "rag": {
     "commit": "40c2f8927748eaec5f0d8ae24a0b3826bb7cadfb",
@@ -25,7 +25,7 @@
   "cross_tenant_access_rejections_verified": 2,
   "unexpected_workflow_errors": 0,
   "retrying_steps": 0,
-  "observed_drain_seconds": 1.345,
+  "observed_drain_seconds": 0.748,
   "fairness": {
     "both_tenants_short_before_older_batch_backlog_drained": true,
     "quiet_batch_before_older_noisy_batch_backlog_drained": true,
@@ -37,100 +37,100 @@
     "all": {
       "completed": 18,
       "queue_ms": {
-        "p50": 188.197,
-        "p95": 1101.274
+        "p50": 141.705,
+        "p95": 686.625
       },
       "completion_ms": {
-        "p50": 391.647,
-        "p95": 1395.363
+        "p50": 269.212,
+        "p95": 791.21
       }
     },
     "class/batch": {
       "completed": 10,
       "queue_ms": {
-        "p50": 555.683,
-        "p95": 1101.274
+        "p50": 457.846,
+        "p95": 686.625
       },
       "completion_ms": {
-        "p50": 680.056,
-        "p95": 1395.363
+        "p50": 576.559,
+        "p95": 791.21
       }
     },
     "class/interactive": {
       "completed": 8,
       "queue_ms": {
-        "p50": 103.892,
-        "p95": 203.793
+        "p50": 101.715,
+        "p95": 131.839
       },
       "completion_ms": {
-        "p50": 106.905,
-        "p95": 223.706
+        "p50": 108.014,
+        "p95": 134.398
       }
     },
     "noisy/batch": {
       "completed": 8,
       "queue_ms": {
-        "p50": 676.554,
-        "p95": 1101.274
+        "p50": 459.483,
+        "p95": 686.625
       },
       "completion_ms": {
-        "p50": 967.832,
-        "p95": 1395.363
+        "p50": 621.774,
+        "p95": 791.21
       }
     },
     "noisy/interactive": {
       "completed": 3,
       "queue_ms": {
-        "p50": 103.892,
-        "p95": 150.72
+        "p50": 101.715,
+        "p95": 122.401
       },
       "completion_ms": {
-        "p50": 106.905,
-        "p95": 156.711
+        "p50": 108.014,
+        "p95": 126.829
       }
     },
     "quiet/batch": {
       "completed": 2,
       "queue_ms": {
-        "p50": 142.343,
-        "p95": 359.496
+        "p50": 141.705,
+        "p95": 266.526
       },
       "completion_ms": {
-        "p50": 437.176,
-        "p95": 665.57
+        "p50": 269.212,
+        "p95": 400.708
       }
     },
     "quiet/interactive": {
       "completed": 5,
       "queue_ms": {
-        "p50": 145.24,
-        "p95": 203.793
+        "p50": 113.752,
+        "p95": 131.839
       },
       "completion_ms": {
-        "p50": 159.437,
-        "p95": 223.706
+        "p50": 118.805,
+        "p95": 134.398
       }
     },
     "tenant/noisy": {
       "completed": 11,
       "queue_ms": {
-        "p50": 555.683,
-        "p95": 1101.274
+        "p50": 457.846,
+        "p95": 686.625
       },
       "completion_ms": {
-        "p50": 680.056,
-        "p95": 1395.363
+        "p50": 576.559,
+        "p95": 791.21
       }
     },
     "tenant/quiet": {
       "completed": 7,
       "queue_ms": {
-        "p50": 145.24,
-        "p95": 359.496
+        "p50": 119.634,
+        "p95": 266.526
       },
       "completion_ms": {
-        "p50": 189.005,
-        "p95": 665.57
+        "p50": 126.785,
+        "p95": 400.708
       }
     }
   },
@@ -142,9 +142,9 @@
       "step_claims": 3,
       "first_claim_event_id": 29,
       "last_completed_event_id": 53,
-      "queue_ms": 188.197,
-      "release_to_first_claim_ms": 19.588,
-      "completion_ms": 391.647
+      "queue_ms": 160.073,
+      "release_to_first_claim_ms": 20.653,
+      "completion_ms": 317.259
     },
     {
       "job": "noisy-batch-1",
@@ -152,87 +152,87 @@
       "class": "batch",
       "step_claims": 3,
       "first_claim_event_id": 54,
-      "last_completed_event_id": 63,
-      "queue_ms": 390.334,
-      "release_to_first_claim_ms": 232.093,
-      "completion_ms": 564.415
+      "last_completed_event_id": 66,
+      "queue_ms": 314.606,
+      "release_to_first_claim_ms": 182.358,
+      "completion_ms": 461.597
     },
     {
       "job": "noisy-batch-2",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 64,
-      "last_completed_event_id": 71,
-      "queue_ms": 555.683,
-      "release_to_first_claim_ms": 409.113,
-      "completion_ms": 680.056
+      "first_claim_event_id": 67,
+      "last_completed_event_id": 81,
+      "queue_ms": 457.846,
+      "release_to_first_claim_ms": 332.419,
+      "completion_ms": 621.774
     },
     {
       "job": "noisy-batch-3",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 72,
-      "last_completed_event_id": 84,
-      "queue_ms": 676.554,
-      "release_to_first_claim_ms": 539.379,
-      "completion_ms": 975.74
+      "first_claim_event_id": 68,
+      "last_completed_event_id": 77,
+      "queue_ms": 459.483,
+      "release_to_first_claim_ms": 340.853,
+      "completion_ms": 576.559
     },
     {
       "job": "noisy-batch-4",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 74,
-      "last_completed_event_id": 83,
-      "queue_ms": 715.873,
-      "release_to_first_claim_ms": 586.453,
-      "completion_ms": 967.832
+      "first_claim_event_id": 78,
+      "last_completed_event_id": 87,
+      "queue_ms": 571.795,
+      "release_to_first_claim_ms": 460.821,
+      "completion_ms": 660.306
     },
     {
       "job": "noisy-batch-5",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 85,
-      "last_completed_event_id": 97,
-      "queue_ms": 963.361,
-      "release_to_first_claim_ms": 842.069,
-      "completion_ms": 1135.372
+      "first_claim_event_id": 82,
+      "last_completed_event_id": 93,
+      "queue_ms": 605.241,
+      "release_to_first_claim_ms": 500.833,
+      "completion_ms": 699.807
     },
     {
       "job": "noisy-batch-6",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 86,
-      "last_completed_event_id": 95,
-      "queue_ms": 955.585,
-      "release_to_first_claim_ms": 845.641,
-      "completion_ms": 1108.882
+      "first_claim_event_id": 88,
+      "last_completed_event_id": 99,
+      "queue_ms": 648.467,
+      "release_to_first_claim_ms": 552.289,
+      "completion_ms": 760.851
     },
     {
       "job": "noisy-batch-7",
       "tenant_group": "noisy",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 96,
+      "first_claim_event_id": 94,
       "last_completed_event_id": 102,
-      "queue_ms": 1101.274,
-      "release_to_first_claim_ms": 1001.977,
-      "completion_ms": 1395.363
+      "queue_ms": 686.625,
+      "release_to_first_claim_ms": 598.227,
+      "completion_ms": 791.21
     },
     {
       "job": "quiet-batch-0",
       "tenant_group": "quiet",
       "class": "batch",
       "step_claims": 3,
-      "first_claim_event_id": 36,
-      "last_completed_event_id": 59,
-      "queue_ms": 142.343,
-      "release_to_first_claim_ms": 51.24,
-      "completion_ms": 437.176
+      "first_claim_event_id": 37,
+      "last_completed_event_id": 55,
+      "queue_ms": 141.705,
+      "release_to_first_claim_ms": 60.088,
+      "completion_ms": 269.212
     },
     {
       "job": "quiet-batch-1",
@@ -240,10 +240,10 @@
       "class": "batch",
       "step_claims": 3,
       "first_claim_event_id": 56,
-      "last_completed_event_id": 73,
-      "queue_ms": 359.496,
-      "release_to_first_claim_ms": 275.87,
-      "completion_ms": 665.57
+      "last_completed_event_id": 65,
+      "queue_ms": 266.526,
+      "release_to_first_claim_ms": 190.71,
+      "completion_ms": 400.708
     },
     {
       "job": "noisy-interactive-0",
@@ -252,9 +252,9 @@
       "step_claims": 1,
       "first_claim_event_id": 27,
       "last_completed_event_id": 28,
-      "queue_ms": 91.635,
-      "release_to_first_claim_ms": 14.618,
-      "completion_ms": 97.078
+      "queue_ms": 83.451,
+      "release_to_first_claim_ms": 13.618,
+      "completion_ms": 89.982
     },
     {
       "job": "noisy-interactive-1",
@@ -263,9 +263,9 @@
       "step_claims": 1,
       "first_claim_event_id": 32,
       "last_completed_event_id": 33,
-      "queue_ms": 103.892,
-      "release_to_first_claim_ms": 32.941,
-      "completion_ms": 106.905
+      "queue_ms": 101.715,
+      "release_to_first_claim_ms": 39.617,
+      "completion_ms": 108.014
     },
     {
       "job": "noisy-interactive-2",
@@ -274,9 +274,9 @@
       "step_claims": 1,
       "first_claim_event_id": 38,
       "last_completed_event_id": 39,
-      "queue_ms": 150.72,
-      "release_to_first_claim_ms": 85.942,
-      "completion_ms": 156.711
+      "queue_ms": 122.401,
+      "release_to_first_claim_ms": 65.46,
+      "completion_ms": 126.829
     },
     {
       "job": "quiet-interactive-0",
@@ -285,9 +285,9 @@
       "step_claims": 1,
       "first_claim_event_id": 30,
       "last_completed_event_id": 31,
-      "queue_ms": 84.703,
-      "release_to_first_claim_ms": 25.643,
-      "completion_ms": 87.436
+      "queue_ms": 78.203,
+      "release_to_first_claim_ms": 26.628,
+      "completion_ms": 83.082
     },
     {
       "job": "quiet-interactive-1",
@@ -296,9 +296,9 @@
       "step_claims": 1,
       "first_claim_event_id": 34,
       "last_completed_event_id": 35,
-      "queue_ms": 91.651,
-      "release_to_first_claim_ms": 40.285,
-      "completion_ms": 95.649
+      "queue_ms": 96.119,
+      "release_to_first_claim_ms": 50.274,
+      "completion_ms": 99.698
     },
     {
       "job": "quiet-interactive-2",
@@ -306,33 +306,33 @@
       "class": "interactive",
       "step_claims": 1,
       "first_claim_event_id": 40,
-      "last_completed_event_id": 43,
-      "queue_ms": 145.24,
-      "release_to_first_claim_ms": 100.109,
-      "completion_ms": 159.437
+      "last_completed_event_id": 41,
+      "queue_ms": 113.752,
+      "release_to_first_claim_ms": 75.212,
+      "completion_ms": 118.805
     },
     {
       "job": "quiet-interactive-3",
       "tenant_group": "quiet",
       "class": "interactive",
       "step_claims": 1,
-      "first_claim_event_id": 44,
-      "last_completed_event_id": 46,
-      "queue_ms": 168.283,
-      "release_to_first_claim_ms": 130.107,
-      "completion_ms": 189.005
+      "first_claim_event_id": 42,
+      "last_completed_event_id": 43,
+      "queue_ms": 119.634,
+      "release_to_first_claim_ms": 86.26,
+      "completion_ms": 126.785
     },
     {
       "job": "quiet-interactive-4",
       "tenant_group": "quiet",
       "class": "interactive",
       "step_claims": 1,
-      "first_claim_event_id": 48,
-      "last_completed_event_id": 50,
-      "queue_ms": 203.793,
-      "release_to_first_claim_ms": 171.919,
-      "completion_ms": 223.706
+      "first_claim_event_id": 46,
+      "last_completed_event_id": 47,
+      "queue_ms": 131.839,
+      "release_to_first_claim_ms": 103.216,
+      "completion_ms": 134.398
     }
   ],
-  "measured_at": "2026-12-04T20:28:24.682704+00:00"
+  "measured_at": "2026-12-04T20:35:54.046679+00:00"
 }

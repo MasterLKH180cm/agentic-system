@@ -18,19 +18,21 @@ The fixed comparison ran synthetic arithmetic workflows for one tenant. Each mea
 
 | Concurrent clients | Operation | Previous p95 (ms) | Fair scheduler p95 (ms) | Previous operations/s | Fair scheduler operations/s |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | Fetch | 1.42 | 1.18 | 1221.46 | 1176.72 |
-| 1 | Claim and complete | 7.03 | 8.00 | 269.81 | 207.05 |
-| 4 | Fetch | 8.90 | 9.99 | 710.67 | 699.97 |
-| 4 | Claim and complete | 30.56 | 30.41 | 217.48 | 192.61 |
-| 8 | Fetch | 13.85 | 13.37 | 692.03 | 729.55 |
-| 8 | Claim and complete | 47.26 | 80.53 | 224.53 | 165.12 |
+| 1 | Fetch | 1.18 | 1.48 | 1287.47 | 1395.54 |
+| 1 | Claim and complete | 6.21 | 9.57 | 272.48 | 198.94 |
+| 4 | Fetch | 8.19 | 8.33 | 754.26 | 745.64 |
+| 4 | Claim and complete | 26.51 | 26.81 | 216.62 | 210.74 |
+| 8 | Fetch | 16.94 | 16.79 | 701.93 | 674.35 |
+| 8 | Claim and complete | 48.93 | 62.72 | 217.09 | 173.52 |
 
-At concurrency eight, this host completed 165.12 claim-and-complete operations per second with the fair scheduler, down from 224.53. Durable turn selection serializes a short part of each claim and the scheduler maintains tenant cursors and first-dispatch evidence. These measurements cover their combined cost and do not attribute the change to one SQL statement. Additional workers did not recover the single-tenant throughput in this trial. The scheduling policy directs future dispatch opportunities when independent jobs compete. Admission only reserves room for a nonterminal workflow, and a running tool keeps its lease until it finishes or the existing timeout, cancellation or recovery rules take effect.
+At concurrency eight, this host completed 173.52 claim-and-complete operations per second with the fair scheduler, down from 217.09. Durable turn selection serializes a short part of each claim and the scheduler maintains tenant cursors and first-dispatch evidence. These measurements cover their combined cost and do not attribute the change to one SQL statement. At concurrency eight, claim-and-complete p95 increased from 48.93 ms to 62.72 ms. The scheduling policy directs future dispatch opportunities when independent jobs compete. Admission only reserves room for a nonterminal workflow, and a running tool keeps its lease until it finishes or the existing timeout, cancellation or recovery rules take effect.
+
+The [measured release candidate](https://github.com/MasterLKH180cm/agentic-system/commit/434f3b3444637e699ef801d97f7e98e916efa53c) includes shared tenant rotation and rolling-upgrade handling. An [earlier developmental comparison](../reports/queue-20261205/candidate-5628d22/postgres-direct.json) retains its own source fingerprint and samples.
 
 To reproduce the comparison, prepare clean checkouts of the two measured revisions. Set `AGENT_TEST_POSTGRES_URL` to a disposable PostgreSQL database where the test account can create schemas.
 
 ```bash
 python scripts/benchmark_postgres.py --baseline-root /path/to/d2737838 \
-  --source-root /path/to/5628d229 --samples 80 --repetitions 3 --concurrency 1 4 8 \
+  --source-root /path/to/434f3b34 --samples 80 --repetitions 3 --concurrency 1 4 8 \
   --report /tmp/postgres-queue-comparison.json
 ```
