@@ -2,6 +2,8 @@ import asyncio
 from dataclasses import replace
 import json
 import sqlite3
+import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import httpx
@@ -197,32 +199,57 @@ def test_expired_leases_obey_attempt_limit(system):
 
 async def test_worker_renews_lease_and_cancels_in_flight(system, monkeypatch):
     client, store, tools, _ = system
-    store.lease_seconds = 0.12
-    tools.config = replace(tools.config, heartbeat_seconds=0.02, step_timeout_seconds=2)
-    interrupted = asyncio.Event()
+    initial = time.time()
+    clock = {"now": initial}
+    monkeypatch.setattr("agentic.store.time", SimpleNamespace(time=lambda: clock["now"]))
+    store.lease_seconds = 10
+    tools.config = replace(tools.config, heartbeat_seconds=0.02, step_timeout_seconds=60)
+    started, release = asyncio.Event(), asyncio.Event()
+    renewed, interrupted = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    heartbeat = store.heartbeat
+
+    def observe_renewal(job):
+        observed = clock["now"]
+        committed = heartbeat(job)
+        if committed and observed >= initial + 8:
+            loop.call_soon_threadsafe(renewed.set)
+        return committed
 
     async def slow(job, inputs):
+        started.set()
         try:
-            await asyncio.sleep(0.35)
+            await release.wait()
             return {"value": 4}
-        finally:
+        except asyncio.CancelledError:
             interrupted.set()
+            raise
 
+    monkeypatch.setattr(store, "heartbeat", observe_renewal)
     monkeypatch.setattr(tools, "execute", slow)
     first = submit(client, goal="calculate 2+2")
     worker = Worker(store, tools)
-    task = asyncio.create_task(worker.process(store.claim()))
-    await asyncio.sleep(0.2)
-    assert store.claim() is None
-    await task
-    assert store.get("a", first)["status"] == "completed"
-    interrupted.clear()
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        task = group.create_task(worker.process(store.claim()))
+        await started.wait()
+        clock["now"] = initial + 8
+        await renewed.wait()  # The real lease update has committed on its separate executor.
+        clock["now"] = initial + 11
+        assert store.claim() is None  # Past the original ten-second lease.
+        release.set()
+        await task
+    assert store.get("a", first)["status"] == "completed" and not interrupted.is_set()
+
+    started.clear()
+    release.clear()
     second = submit(client, goal="calculate 3+3")
-    task = asyncio.create_task(worker.process(store.claim()))
-    await asyncio.sleep(0.04)
-    assert store.cancel("a", second)
-    await asyncio.wait_for(task, 0.3)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        task = group.create_task(worker.process(store.claim()))
+        await started.wait()
+        assert store.cancel("a", second)
+        await task  # The tool remains blocked until the watchdog observes cancellation.
     assert interrupted.is_set() and store.get("a", second)["status"] == "cancelled"
+    assert store.events("a", second)[-1]["type"] == "cancelled"
 
 
 async def test_worker_deadline_is_terminal(system, monkeypatch):
