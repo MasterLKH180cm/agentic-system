@@ -19,6 +19,12 @@ CI 的七個 companion checkout 固定使用同一個 [RAGs 程式版本](https:
 
 RAGs 另外重跑 32 題獨立保留集。在 16 題可回答題目中保留 15 題，在 16 題不可回答題目中正確拒答 9 題；只靠語意比對的 8 題保留 7 題。拒答及語意保留皆未達事先訂定的門檻，新 profile 維持選用。[RAGs 保留集實測](https://github.com/MasterLKH180cm/RAGs/blob/master/reports/admission-holdout-qwen-t5.json)
 
+### 後續修復複驗
+
+在門檻 13.5 的 grounded-v1 profile 上重跑兩服務。可答題得分 27.625，工作流完成，引用對應原始來源。資料缺少必要欄位的案例得分 −11.5，Agent 工作流記錄證據不足，文字合成呼叫次數為零。兩例均核對 REST、SSE 和兩側 MCP 的最終結果。[兩服務原始報告](../reports/admission-grounded-v1-http.json)
+
+同一工作樹的單元與本機整合測試通過 1,353 項，0 跳過。企業工具 7 項、受管知識工具 9 項、個人 MCP 情境 14 項與 Chromium 企業流程 6 項全數通過。兩個 worker 處理 24 次提交，完成 12 個唯一工作流，HTTP 與工作流錯誤均為零。帳本壓測以 1、4、8 個程序總計呼叫 3,756 次，各組寫入回執、庫存與請購狀態均與預期一致。情境使用合成資料，由自動化扮演使用者與主管。[當次複驗與壓測原始數據](../reports/business-remediation-acceptance-20261204.json)
+
 ## 工作流併發
 
 8 個並行提交客戶端向本機 Agent API 送出 12 筆不同補貨要求，每筆帶相同 idempotency key 重送一次。兩個獨立 worker 透過 stdio MCP 執行。24 次 HTTP 提交均成功，工作流清單恰有 12 筆，各 SKU 的補貨數量、包裝數與完成狀態全部符合預期。[負載測試](../tests/e2e_business_load.py) · [實測資料](../reports/business-workflow-load-20261204.json)

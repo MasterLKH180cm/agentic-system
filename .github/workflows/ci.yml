@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -126,7 +126,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -287,7 +287,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - name: Put the sibling RAGs build context in place
         run: |
@@ -355,7 +355,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -489,7 +489,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -552,7 +552,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -592,15 +592,15 @@ jobs:
           from rags.admission import load_profile
           from rags.answerability import AnswerabilityScorer
 
-          scorer = AnswerabilityScorer(os.environ["RAGS_MODEL_CACHE"], allow_download=True)
-          scorer.verify(load_profile("external/RAGs/profiles/admission-qwen-t5.json"))
+          profile = load_profile("external/RAGs/profiles/admission-qwen-grounded-v1.json")
+          AnswerabilityScorer.from_profile(profile, os.environ["RAGS_MODEL_CACHE"], allow_download=True)
           print("Pinned artifacts, tokenizer, prompt and runtime match the frozen profile")
           PY
       - name: Two calibration cases through actual admission HTTP and Agent execution
         run: |
           python tests/e2e_admission_v03.py \
             --rag-python "$RUNNER_TEMP/admission-venv/bin/python" \
-            --profile external/RAGs/profiles/admission-qwen-t5.json \
+            --profile external/RAGs/profiles/admission-qwen-grounded-v1.json \
             --model-cache "$RAGS_MODEL_CACHE" \
             --calibration external/RAGs/examples/admission_calibration_v03.json \
             --report reports/ci-agent-admission-http-v03.json
@@ -658,7 +658,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: c5e4eaa36df43702a2d992cc51feb69f5f5e6940 # tested knowledge plane, MCP bridge and model runtimes
+          ref: 6b570bd408a2e104b393c71d320acffaff983ff5 # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
