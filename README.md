@@ -521,7 +521,7 @@ quality checks, including 16/16 required refusals. Temporal accuracy fell
 to 0/4 in both generation modes. The two-service smoke test exercised both
 acceptance and refusal with the real pinned scorer. [Cross-project acceptance results](docs/BUSINESS_ACCEPTANCE.md)
 
-For an explicit historical knowledge request, supply a timezone-bearing `as_of` in the `rag.search` step. The worker checks the snapshot returned by RAGs before synthesis. [Historical workflow configuration and provenance](docs/ARCHITECTURE.md#historical-document-search) · [Paired service acceptance](reports/document-history-acceptance.json)
+For an explicit historical knowledge request, supply a timezone-bearing `as_of` in the `rag.search` step. The worker checks the snapshot returned by RAGs before synthesis. [Historical workflow configuration and provenance](docs/ARCHITECTURE.md#retrieval-and-synthesis-outcomes) · [Paired service acceptance](reports/document-history-acceptance.json)
 
 Events expose only fixed outcome/reason/basis values, approved profile IDs,
 bounded counts and validated engine identity. New diagnostic metadata does not
