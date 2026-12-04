@@ -1,7 +1,7 @@
 # Agentic System 技術規格清單
 
 本清單盤點 **`agentic-system-platform 0.5.0`** 的實作，更新日期為
-**2026-12-02**。模型名稱與版本代表程式目前提供的預設值或部署配方，
+**2026-12-04**。模型名稱與版本代表程式目前提供的預設值或部署配方，
 不代表供應商最新產品或模型品質推薦。每節連結到實作與操作文件；
 歷史測試與模型測量保留各自的來源版本及範圍。
 
@@ -112,10 +112,26 @@ API 與 worker 仍需獨立運行。可用工具數量會依能力／feature per
 | `start_research_workflow(goal)` | `POST /workflows`，提交目標 | 只接受 goal；進階 steps／policy／idempotency 等參數走 REST；不核准 side effects |
 | `get_workflow_status(workflow_id)` | `GET /workflows/{id}` | 只讀 workflow、結果與 citations |
 | `get_workflow_events(workflow_id)` | `GET /workflows/{id}/events` | 讀取持久化事件；不是事件訂閱工具 |
+| `list_my_tools()` | 選用 `--business`，讀取 `GET /mcp/bindings` | 僅回傳目前身分獲准的連線、工具、schema 及審批需求 |
+| `submit_tool_workflow(connection_id, tool, arguments, idempotency_key)` | 選用 `--business`，向 `POST /workflows` 提交單步工作流 | 使用既有 `mcp.call`、工作流去重、獨立審批與執行前後的即時權限檢查 |
 
 Bridge 在啟動時及每次呼叫時檢查 remote capabilities。此 inbound server 仍只提供
 stdio，不提供 HTTP／SSE MCP server transport。Outbound client 另由以下管理層處理。
 來源：[mcp_server.py](../agentic/mcp_server.py)、[MCP 使用方式](../README.md#mcp-clients)。
+
+### 企業業務工具
+
+`python -m agentic.business_mcp catalog` 列出工具名稱、用途與 JSON arguments 範例。
+`serve` 啟動 stdio 服務，`target --tenant <tenant>` 產生 API／worker 的核准設定。
+使用者可在 Dashboard 的 **Call an authorized MCP tool** 中選取獲准的工具，直接檢視
+schema、調整範例並提交工作流。[工具逐項清單、操作與授權範例](BUSINESS_TOOLS.md)
+
+| 範圍 | 數量與使用契約 |
+| --- | --- |
+| 日常辦公、文書、行政、人資、軟體、法務、客服 | 10 個無狀態工具，依來件中的時間、文字、條款與測試證據產生可檢查的結果；[實作](../agentic/business_office.py) |
+| 會計、採購、倉儲、物流、ERP、銷售 | 9 個無狀態工具，涵蓋發票、借貸平衡、帳齡、採購三方核對、報價、補貨、分配、BOM、業務預測；[實作](../agentic/business_operations.py) |
+| 倉儲／ERP 營運帳本 | 選用的 5 個 SQLite 工具中，2 個可查詢、3 個寫入須獨立核准；租戶由操作員綁定，同一工作流步驟的重試以 operation ID 去重；[實作](../agentic/business_journal.py) |
+| 公司知識庫 | 使用 RAGs 既有 `search_knowledge`、`list_knowledge_documents`，每個租戶的專用 `mcp_reader` 憑證限定存取來源；[註冊說明](MCP_MANAGEMENT.md#the-companion-rags-stdio-server) |
 
 ### 外部 MCP 連線管理
 
@@ -231,7 +247,7 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 | REST／API docs | 提交、檢視、取消、審批 workflows；definitions registry、memory、usage、artifacts、MCP connection registry 與 capabilities；OpenAPI docs 可由 operator 停用 |
 | Web UI | 工作流提交／狀態／事件／審批及 MCP 連線／工具 grant 管理、config import／export；credentials 與 tenant data 只留頁面記憶體；切換身分清除資料並拒收舊回應 |
 | SSE | 持久化 workflow event IDs；支援 `Last-Event-ID` 或 `after` reconnect；連線最多 60 秒，重新驗證 credential；不提供 LLM token streaming |
-| MCP | Inbound 3 個 stdio bridge tools；outbound stdio／Streamable HTTP 限核准 targets／tenant grants；兩方向使用獨立 feature permissions |
+| MCP | Inbound 基本 3 個 stdio bridge tools 與 `--business` 選用 2 個；outbound stdio／Streamable HTTP 限核准 targets／tenant grants；兩方向使用獨立 feature permissions |
 | Webhooks | 已配置 tenant 的簽章提交入口；非通用 outbound notification system |
 | OTLP | 選用 OpenTelemetry SDK 的 HTTP traces／metrics exporter；需 telemetry extra、endpoint 與 `AGENT_TELEMETRY_ENABLED=1` |
 | Telemetry data | allowlisted attributes；run／step ID 留在 traces，不放進 metrics 高基數 labels；記錄 operations、duration 與狀態 |

@@ -338,3 +338,30 @@ def test_invalid_admin_credentials_fail_closed(app, monkeypatch, raw):
     monkeypatch.setenv("AGENT_MCP_ADMIN_KEYS_JSON", raw)
     with pytest.raises(ValueError):
         Authenticator(app.state.authenticator.config)
+
+
+def test_requester_bindings_expose_only_effective_subject_grants(app, monkeypatch):
+    with TestClient(app) as client:
+        assert client.get("/mcp/bindings").status_code == 401
+        assert client.get("/mcp/bindings", headers=bearer("manager-a")).status_code == 403
+        row = discover(app, client, monkeypatch, create(client))
+        assert client.get("/mcp/bindings", headers=bearer("user-a")).json() == []
+        row = grant(client, row)
+        bindings = client.get("/mcp/bindings", headers=bearer("user-a")).json()
+        assert bindings == [{"connection_id": row["id"], "tool": "lookup", "read_only": True,
+                             "approval_required": False, "description": CATALOG["tools"][0]["description"],
+                             "input_schema": CATALOG["tools"][0]["input_schema"]}]
+        assert client.get("/mcp/bindings", headers=bearer("user-b")).json() == []
+        disabled = client.put("/mcp/connections/knowledge", headers=bearer("manager-a"), json={
+            "expected_revision": row["revision"], "definition": {**row["definition"], "enabled": False}})
+        assert disabled.status_code == 200
+        assert client.get("/mcp/bindings", headers=bearer("user-a")).json() == []
+
+
+def test_requester_catalog_capacity_is_actionable(app, monkeypatch):
+    def over_limit(tenant, subject):
+        raise MCPContractError("Too many authorized MCP tools")
+    monkeypatch.setattr(app.state.mcp_manager, "snapshot", over_limit)
+    with TestClient(app) as client:
+        result = client.get("/mcp/bindings", headers=bearer("user-a"))
+        assert result.status_code == 422 and "narrow grants" in result.json()["detail"]

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from agentic.async_io import run_sync
 from agentic.auth import Principal
 from agentic.features import FeatureDisabled
-from agentic.mcp_management import MCPTransportError
+from agentic.mcp_management import MCPContractError, MCPTransportError
 from agentic.schemas import NAME_PATTERN
 from agentic.store import MCPRevisionConflict
 
@@ -101,6 +101,17 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
                 "reload": {"hot": ["connections", "tool_grants", "discovery"],
                            "restart_required": ["targets", "credentials", "roles", "feature_flags"],
                            "in_flight": "Calls already dispatched may finish; queued and subsequent calls revalidate current revisions."}}
+
+    @app.get("/mcp/bindings")
+    def available_bindings(principal: Annotated[Principal, Depends(require("mcp:use"))]) -> list[dict]:
+        """Return only tools this identity can use, with arguments and approval requirements."""
+        try:
+            bindings = manager.snapshot(principal.tenant, principal.subject)
+        except MCPContractError:
+            raise HTTPException(422, "Authorized catalog exceeds limits; ask an administrator to narrow grants") from None
+        return [{key: binding[key] for key in (
+            "connection_id", "tool", "description", "input_schema", "approval_required", "read_only",
+        )} for binding in bindings]
 
     @app.get("/mcp/connections")
     def connections(principal: MCPReader) -> list[dict]:

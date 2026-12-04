@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 import httpx
 
-from agentic.features import Features
+from agentic.features import FeatureDisabled, Features
 from agentic.config import MODEL_PROVIDERS
 
 
@@ -36,7 +36,7 @@ def permissions(local: Features, remote: dict) -> Features:
     return effective
 
 
-def create_server(features: Features | None = None):
+def create_server(features: Features | None = None, *, business: bool = False):
     local = features if features is not None else Features.from_env()
     local.require("mcp")
     remote = remote_capabilities()
@@ -66,6 +66,41 @@ def create_server(features: Features | None = None):
                 response.raise_for_status()
                 return response.json()
 
+    if business and remote["features"].get("mcp_client") is True and effective.enabled("mcp_client") and effective.enabled("dag"):
+        def check_business():
+            fresh = remote_capabilities()
+            if fresh["features"].get("mcp_client") is not True:
+                raise FeatureDisabled("mcp_client")
+            allowed = permissions(local, fresh)
+            allowed.require("mcp_client")
+            allowed.require("dag")
+
+        @server.tool()
+        def list_my_tools() -> dict:
+            """List your authorized connection IDs, tool names, argument schemas and approval requirements."""
+            check_business()
+            with httpx.Client(timeout=20, trust_env=False) as client:
+                response = client.get(BASE_URL + "/mcp/bindings", headers=HEADERS)
+                response.raise_for_status()
+                return {"tools": response.json()}
+
+        @server.tool()
+        def submit_tool_workflow(connection_id: str, tool: str, arguments: dict, idempotency_key: str) -> dict:
+            """Queue one granted tool. Reuse the same key on retries; poll get_workflow_status with the returned ID."""
+            from agentic.schemas import WorkflowIn
+
+            check_business()
+            payload = WorkflowIn.model_validate({
+                "goal": "Call " + tool, "steps": [{"id": "execute", "tool": "mcp.call", "args": {
+                    "connection_id": connection_id, "tool": tool, "arguments": arguments}}],
+                "idempotency_key": idempotency_key,
+            })
+            with httpx.Client(timeout=100, trust_env=False) as client:
+                response = client.post(BASE_URL + "/workflows", headers=HEADERS,
+                                       json=payload.model_dump(exclude_unset=True))
+                response.raise_for_status()
+                return response.json()
+
     @server.tool()
     def get_workflow_status(workflow_id: str) -> dict:
         """Inspect a workflow, tool outputs, and citations."""
@@ -88,4 +123,7 @@ def create_server(features: Features | None = None):
 
 
 if __name__ == "__main__":
-    create_server().run(transport="stdio")
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--business", action="store_true", help="Expose the caller's granted MCP tools as workflows")
+    create_server(business=parser.parse_args().business).run(transport="stdio")

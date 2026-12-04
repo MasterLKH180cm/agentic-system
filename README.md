@@ -45,6 +45,7 @@ stay local unless explicitly configured otherwise.
 - [Python environments with uv](#python-environments-with-uv)
 - [MCP clients](#mcp-clients)
 - [Manage MCP connections and permissions](#manage-mcp-connections-and-permissions)
+- [Business tools setup and workflows / 企業工作用 MCP 工具](docs/BUSINESS_TOOLS.md)
 - [Validation and limits](#validation-and-limits)
 - [2026-12-02 regression and measured MCP optimization](docs/OPTIMIZATION_20261202.md)
 
@@ -162,6 +163,8 @@ running Agent API. It checks capabilities at startup and on calls.
 | `start_research_workflow(goal)` | `POST /workflows` | Submit a goal; advanced configuration uses REST |
 | `get_workflow_status(workflow_id)` | `GET /workflows/{id}` | Read workflow state, results and citations |
 | `get_workflow_events(workflow_id)` | `GET /workflows/{id}/events` | Read durable event records |
+| `list_my_tools()` with `--business` | `GET /mcp/bindings` | Discover the requester’s granted tool names, connections, schemas and approval requirements |
+| `submit_tool_workflow(connection_id, tool, arguments, idempotency_key)` with `--business` | `POST /workflows` | Submit one granted tool as a durable step, track its result and reuse the key on retry |
 
 The inbound bridge grants no approval capability and exposes no HTTP/SSE MCP
 server transport. Configure external clients in [MCP clients](#mcp-clients).
@@ -169,6 +172,15 @@ For the other direction, Agentic's [managed MCP client](#manage-mcp-connections-
 connects to operator-approved stdio or Streamable HTTP targets. Its dashboard
 and REST API manage tenant connections, discovered catalogs and tool grants;
 no browser request installs a command, arbitrary endpoint or Python handler.
+
+The packaged business MCP server includes 19 stateless tools for office work,
+documents, administration, HR, software delivery, contracts, service desks,
+accounting, procurement, inventory, logistics, production planning and sales.
+An optional SQLite journal adds five tools for actual stock movements, balances
+and purchase requests. Register the companion RAGs knowledge tools for internal
+document lookup. In the dashboard, choose **Call an authorized MCP tool → Load my
+tools**, select a tool and edit its example arguments. See the
+[business tools catalog and setup guide](docs/BUSINESS_TOOLS.md).
 
 Agentic executes **validated JSON plan → durable DAG → typed worker tools**.
 Its text-model adapter rejects native `tool_calls` and `function_call` responses.
@@ -1317,7 +1329,10 @@ with `AGENT_URL` and `AGENT_API_KEY`. Replace the sample repository path so the
 client uses the prepared environment independently of its working directory.
 
 The bridge exposes `start_research_workflow`, `get_workflow_status`, and
-`get_workflow_events`. API and worker must already be running. The submission
+`get_workflow_events` according to the credential's capabilities. Add the
+`--business` argument to list authorized tools and submit a named tool with a
+retry key. See the [business workflows guide](docs/BUSINESS_TOOLS.md).
+API and worker must already be running. The submission
 tool accepts a goal; advanced registry, memory, and loop configuration uses the
 REST API. MCP exposes no approval tool.
 

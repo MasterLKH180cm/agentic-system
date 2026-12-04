@@ -130,3 +130,28 @@ def test_invalid_remote_capabilities_fail_closed(bridge, malformed):
         mcp_server.create_server(Features())
     assert "private-invalid-provider" not in str(error.value)
     assert all(call["path"] == "/capabilities" for call in bridge["calls"])
+
+
+async def test_business_bridge_submits_explicit_steps_and_rechecks_feature(bridge):
+    server = mcp_server.create_server(Features(), business=True)
+    names = {tool.name for tool in await server.list_tools()}
+    assert {"list_my_tools", "submit_tool_workflow"} <= names
+    await server.call_tool("list_my_tools", {})
+    assert bridge["calls"][-1]["path"] == "/mcp/bindings"
+    fields = {"connection_id": "warehouse", "tool": "warehouse_stock_balance",
+              "arguments": {"sku": "A", "location": "HQ"}, "idempotency_key": "operation-1"}
+    await server.call_tool("submit_tool_workflow", fields)
+    posted = bridge["calls"][-1]
+    assert posted["path"] == "/workflows" and posted["body"]["idempotency_key"] == fields["idempotency_key"]
+    assert posted["body"]["steps"] == [{"id": "execute", "tool": "mcp.call",
+                                        "args": {k: fields[k] for k in ("connection_id", "tool", "arguments")}}]
+    bridge["features"]["mcp_client"] = False
+    with pytest.raises(ToolError, match="mcp_client"):
+        await server.call_tool("submit_tool_workflow", fields)
+    assert sum(row["method"] == "POST" for row in bridge["calls"]) == 1
+
+    del bridge["features"]["mcp_client"]
+    with pytest.raises(ToolError, match="mcp_client"):
+        await server.call_tool("list_my_tools", {})
+    older = mcp_server.create_server(Features(), business=True)
+    assert "submit_tool_workflow" not in {t.name for t in await older.list_tools()}

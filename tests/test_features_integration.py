@@ -175,7 +175,11 @@ def test_dashboard_does_not_expose_disabled_controls(factory):
     assert not any(attrs.get("href") == "/docs" for _, attrs in elements.items)
     assert "sha256-" in page.headers["Content-Security-Policy"]
     online, _, _ = factory({"model_generation": False}, provider="openai")
-    assert 'id="submit" disabled data-feature-disabled="true"' in online.get("/").text
+    online_html = online.get("/").text
+    assert '<option value="dag" disabled>' in online_html and '<option value="agent_loop" disabled>' in online_html
+    assert '<option value="mcp">' in online_html  # Explicit tools do not require model generation.
+    no_modes, _, _ = factory({"model_generation": False, "mcp_client": False}, provider="openai")
+    assert 'id="submit" disabled data-feature-disabled="true"' in no_modes.get("/").text
 
 
 @pytest.mark.parametrize("feature,step", TOOL_CASES)
