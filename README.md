@@ -594,6 +594,13 @@ Supply those keys before starting the services. Routes are operator-configured;
 requests cannot select their own provider URL. Fallback applies to transport
 failures, HTTP `429`, and `5xx`, not authentication or validation errors.
 
+### NVIDIA SoloSpec (optional)
+
+[Run Qwen3.8-27B two-pass synthesis](docs/SOLOSPEC.md) with the
+[local route](examples/solospec.routes.json), deterministic or separately
+configured planning, and a cited latency check. Requires a dedicated
+patched SGLang service. Existing routes and offline defaults are unchanged.
+
 ### Inkling 2 Mini: hosted Tinker
 
 Set `AGENT_MODEL_PROVIDER=inkling` in both API and worker environments and supply

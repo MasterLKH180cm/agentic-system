@@ -1,0 +1,8 @@
+[
+  {
+    "name": "qwen38-solospec",
+    "preset": "solospec-qwen38",
+    "auth_mode": "none",
+    "purposes": ["synthesis"]
+  }
+]

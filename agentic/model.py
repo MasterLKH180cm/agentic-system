@@ -261,6 +261,8 @@ class ModelGateway:
             payload = {"model": route.model, "messages": [
                 {"role": "system", "content": system}, {"role": "user", "content": message},
             ], route.output_token_parameter or "max_completion_tokens": output_limit}
+            if route.solospec_qwen38:
+                payload.update(temperature=0, chat_template_kwargs={"enable_thinking": False})
             if route.reasoning_effort is not None:
                 payload["reasoning_effort"] = route.reasoning_effort
             if format_spec is not None:
