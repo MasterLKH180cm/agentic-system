@@ -147,9 +147,9 @@ async def plan(
     tenant: str | None = None, run_id: str | None = None, round_number: int = 1,
     feedback: dict | None = None, memory: list | None = None, loop: bool = False,
 ) -> list[Step]:
-    # A standalone SoloSpec deployment only handles the synthesis step.
+    # Standalone synthesis presets leave tool selection to the deterministic planner.
     routes = getattr(model.config, "routes", ())
-    if model.config.provider == "offline" or (routes and all(r.solospec_qwen38 for r in routes)):
+    if model.config.provider == "offline" or (routes and all(r.solospec_qwen38 or r.local_qwen3 for r in routes)):
         steps = offline_plan(goal)
         if round_number > 1 and steps[0].tool == "rag.search":
             suffix = ["", "", " documentation", " reference", " details"][min(round_number, 5) - 1]

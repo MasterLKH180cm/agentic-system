@@ -1,0 +1,8 @@
+[
+  {
+    "name": "qwen3-local",
+    "preset": "qwen3-local",
+    "auth_mode": "none",
+    "purposes": ["synthesis"]
+  }
+]

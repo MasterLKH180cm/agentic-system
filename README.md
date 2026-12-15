@@ -594,6 +594,12 @@ Supply those keys before starting the services. Routes are operator-configured;
 requests cannot select their own provider URL. Fallback applies to transport
 failures, HTTP `429`, and `5xx`, not authentication or validation errors.
 
+### Local CPU and mixed GPU inference
+
+[Serve Qwen3-1.7B Q8_0](docs/LOCAL_DECODING.md) with llama.cpp and the
+[local synthesis route](examples/qwen-local.routes.json).
+Startup calibration tests ordinary and N-gram decoding on the same model.
+
 ### NVIDIA SoloSpec (optional)
 
 [Run Qwen3.8-27B two-pass synthesis](docs/SOLOSPEC.md) with the

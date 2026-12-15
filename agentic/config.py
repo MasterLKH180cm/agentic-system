@@ -102,6 +102,7 @@ class ModelRoute:
     ca_file: str | None = None
     supports_json_schema: bool = False
     solospec_qwen38: bool = False
+    local_qwen3: bool = False
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip() or len(self.name) > 80:
@@ -169,23 +170,25 @@ def model_routes(
             raise ValueError("Invalid model route fields")
         preset = entry.get("preset")
         solospec = preset == "solospec-qwen38"
-        if solospec:
+        local_qwen = preset == "qwen3-local"
+        if solospec or local_qwen:
             entry = {
-                "model": "qwen38-nvfp4-solospec-v1",
-                "base_url": "http://127.0.0.1:30000/v1",
+                "model": "qwen/Qwen3-1.7B" if local_qwen else "qwen38-nvfp4-solospec-v1",
+                "base_url": "http://127.0.0.1:18080/v1" if local_qwen else "http://127.0.0.1:30000/v1",
+                "supports_json_schema": local_qwen,
                 "purposes": ["synthesis"],
                 "output_token_parameter": "max_tokens",
                 **entry,
             }
-            if (entry["purposes"] != ["synthesis"] or entry.get("supports_json_schema", False) is not False
+            if (entry["purposes"] != ["synthesis"] or entry["supports_json_schema"] is not local_qwen
                     or entry.get("reasoning_effort") is not None or entry["output_token_parameter"] != "max_tokens"
                     or not entry["model"] or not entry["base_url"]):
-                raise ValueError("SoloSpec requires a text synthesis route with max_tokens")
+                raise ValueError("Invalid synthesis preset capabilities or token settings")
             if isinstance(entry["base_url"], str) and not entry["base_url"].startswith("https://"):
                 # Plain HTTP is only suitable for a same-host server, even with a key.
                 validate_model_endpoint(entry["base_url"], unauthenticated=True)
             if entry.get("auth_mode", "required") == "required" and not entry.get("api_key_env"):
-                raise ValueError("Authenticated SoloSpec requires an explicit api_key_env")
+                raise ValueError("Authenticated synthesis presets require an explicit api_key_env")
         elif preset is not None and preset not in ("inkling", "inkling-local"):
             raise ValueError("Unknown model route preset")
         kind = entry.get("provider", "openai" if preset is not None else provider)
@@ -231,7 +234,7 @@ def model_routes(
         # local no-auth routes must never load ambient hosted-provider secrets.
         route = ModelRoute(name, kind, model, base, "", tuple(purposes), *prices, effort,
                            auth_mode, token_parameter, entry.get("ca_file"), entry.get("supports_json_schema", False),
-                           solospec_qwen38=solospec)
+                           solospec_qwen38=solospec, local_qwen3=local_qwen)
         key = ""
         if require_credentials and auth_mode == "required":
             if key_env:
