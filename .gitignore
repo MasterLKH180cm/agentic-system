@@ -235,3 +235,6 @@ __marimo__/
 htmlcov/
 reports/testing/
 reports/testing-*/
+
+# Local inference model weights
+*.gguf

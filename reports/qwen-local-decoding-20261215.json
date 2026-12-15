@@ -1,0 +1,288 @@
+{
+  "runtime": "llama.cpp b12631 e300919cc",
+  "host": "Intel Xeon Platinum 8573C, 9 logical CPUs visible",
+  "date": "2026-12-15",
+  "warmups_per_mode": 1,
+  "runs": [
+    {
+      "model_sha256": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+      "threads": 8,
+      "devices": [],
+      "gpu_layers": "0",
+      "none": {
+        "median_ms": 7160.857,
+        "worst_ms": 8187.775,
+        "samples": [
+          {
+            "latency_ms": 7237.114,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 7084.6,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 8187.775,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 6492.549,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 6693.746,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 6994.824,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 7418.079,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 6429.206,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 7439.402,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 7816.605,
+            "output_tokens": 41,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          }
+        ]
+      },
+      "selected": "none",
+      "ngram-simple": {
+        "median_ms": 7474.675499999999,
+        "worst_ms": 9388.722,
+        "samples": [
+          {
+            "latency_ms": 6417.065,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7501.098,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7448.253,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 6259.64,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7887.417,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 9388.722,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7782.633,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7974.139,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 7159.201,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 6905.7,
+            "output_tokens": 41,
+            "draft_tokens": 24,
+            "accepted_tokens": 6
+          }
+        ]
+      },
+      "reason": "latency_gate"
+    },
+    {
+      "model_sha256": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+      "threads": 4,
+      "devices": [],
+      "gpu_layers": "0",
+      "none": {
+        "median_ms": 10618.218499999999,
+        "worst_ms": 15229.994,
+        "samples": [
+          {
+            "latency_ms": 12144.44,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 11795.987,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 8986.79,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 7720.27,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 9631.998,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 8401.292,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 11602.006,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 10197.431,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 11039.006,
+            "output_tokens": 40,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          },
+          {
+            "latency_ms": 15229.994,
+            "output_tokens": 41,
+            "draft_tokens": 0,
+            "accepted_tokens": 0
+          }
+        ]
+      },
+      "selected": "ngram-simple",
+      "ngram-simple": {
+        "median_ms": 9961.9415,
+        "worst_ms": 13595.863,
+        "samples": [
+          {
+            "latency_ms": 9156.428,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 8783.222,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 9144.691,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 11187.26,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 9850.261,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 9685.704,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 10073.622,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 13595.863,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 10736.615,
+            "output_tokens": 40,
+            "draft_tokens": 16,
+            "accepted_tokens": 6
+          },
+          {
+            "latency_ms": 11886.799,
+            "output_tokens": 41,
+            "draft_tokens": 24,
+            "accepted_tokens": 6
+          }
+        ]
+      },
+      "reason": "validated_gain"
+    }
+  ]
+}
