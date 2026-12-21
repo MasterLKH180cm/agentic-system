@@ -104,6 +104,32 @@ class ModelRoute:
     solospec_qwen38: bool = False
     local_qwen3: bool = False
 
+    def _validate_capabilities(self):
+        prices = (self.input_cost_per_million, self.output_cost_per_million)
+        if any(price is not None and (type(price) not in (float, int) or not 0 <= price <= 1_000_000
+                                      or not math.isfinite(price)) for price in prices):
+            raise ValueError("Route prices must be finite nonnegative numbers")
+        if type(self.supports_json_schema) is not bool:
+            raise ValueError("supports_json_schema must be boolean")
+        if self.supports_json_schema and self.provider != "openai":
+            raise ValueError("JSON schema output requires an OpenAI-compatible route")
+        validate_reasoning_effort(self.reasoning_effort)
+        if self.reasoning_effort is not None and self.provider != "openai":
+            raise ValueError("reasoning_effort requires an OpenAI-compatible route")
+
+    def _validate_route_auth(self):
+        if self.auth_mode not in ("required", "none"):
+            raise ValueError("Model route auth_mode must be required or none")
+        if not isinstance(self.api_key, str):
+            raise ValueError("Invalid model route API key")
+        if self.auth_mode == "none" and (self.provider != "openai" or self.api_key):
+            raise ValueError("Unauthenticated routes require OpenAI-compatible transport and no API key")
+        validate_model_endpoint(self.base_url, unauthenticated=self.auth_mode == "none")
+        if self.ca_file is not None:
+            if urlparse(self.base_url).scheme != "https":
+                raise ValueError("Model route CA file requires HTTPS")
+            model_ssl_context(self.ca_file)
+
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip() or len(self.name) > 80:
             raise ValueError("Invalid route name")
@@ -116,28 +142,8 @@ class ModelRoute:
                        for purpose in self.purposes)
                 or len(set(self.purposes)) != len(self.purposes)):
             raise ValueError("Invalid route purposes")
-        prices = (self.input_cost_per_million, self.output_cost_per_million)
-        if any(price is not None and (type(price) not in (float, int) or not 0 <= price <= 1_000_000
-                                      or not math.isfinite(price)) for price in prices):
-            raise ValueError("Route prices must be finite nonnegative numbers")
-        if type(self.supports_json_schema) is not bool:
-            raise ValueError("supports_json_schema must be boolean")
-        if self.supports_json_schema and self.provider != "openai":
-            raise ValueError("JSON schema output requires an OpenAI-compatible route")
-        validate_reasoning_effort(self.reasoning_effort)
-        if self.reasoning_effort is not None and self.provider != "openai":
-            raise ValueError("reasoning_effort requires an OpenAI-compatible route")
-        if self.auth_mode not in ("required", "none"):
-            raise ValueError("Model route auth_mode must be required or none")
-        if not isinstance(self.api_key, str):
-            raise ValueError("Invalid model route API key")
-        if self.auth_mode == "none" and (self.provider != "openai" or self.api_key):
-            raise ValueError("Unauthenticated routes require OpenAI-compatible transport and no API key")
-        validate_model_endpoint(self.base_url, unauthenticated=self.auth_mode == "none")
-        if self.ca_file is not None:
-            if urlparse(self.base_url).scheme != "https":
-                raise ValueError("Model route CA file requires HTTPS")
-            model_ssl_context(self.ca_file)
+        self._validate_capabilities()
+        self._validate_route_auth()
         if self.output_token_parameter is not None and (
             self.provider != "openai" or self.output_token_parameter not in ("max_tokens", "max_completion_tokens")
         ):
@@ -210,11 +216,7 @@ def _route_auth(entry: dict, preset):
     return auth_mode, key_env
 
 
-def model_routes(
-    provider: str, openai_key: str | None = None, anthropic_key: str | None = None, *,
-    require_credentials: bool = True, credential_loader: Callable[[str], str] | None = None,
-) -> tuple[ModelRoute, ...]:
-    load_credential = credential_loader or secret
+def _route_entries(provider):
     raw = os.getenv("AGENT_MODEL_ROUTES_JSON")
     if raw:
         entries = json.loads(raw)
@@ -226,6 +228,15 @@ def model_routes(
         entries = [{"name": "default", "preset": "inkling"}] if provider == "inkling" else [
             {"name": "default", "provider": provider}
         ]
+    return entries
+
+
+def model_routes(
+    provider: str, openai_key: str | None = None, anthropic_key: str | None = None, *,
+    require_credentials: bool = True, credential_loader: Callable[[str], str] | None = None,
+) -> tuple[ModelRoute, ...]:
+    load_credential = credential_loader or secret
+    entries = _route_entries(provider)
     result = []
     for entry in entries:
         entry, preset, solospec, local_qwen = _expand_preset(entry)
@@ -328,15 +339,8 @@ class Settings:
         if self.rag_admission_policy == "calibrated_required" and not profiles:
             raise ValueError("Required RAG admission needs a nonempty profile allowlist")
 
-    @classmethod
-    def from_env(cls) -> "Settings":
-        features = Features.from_env()
-        database_url = os.getenv("AGENT_DATABASE_URL")
-        if database_url and not database_url.startswith(("postgresql://", "postgres://")):
-            raise ValueError("AGENT_DATABASE_URL must select PostgreSQL; use AGENT_DB_PATH for SQLite")
-        if database_url:
-            from agentic.pgpool import pool_settings
-            pool_settings()
+    @staticmethod
+    def _tenant_credentials():
         env = os.getenv("AGENT_ENV", "production").lower()
         try:
             keys = json.loads(os.getenv("AGENT_KEYS_JSON", "{}"))
@@ -357,12 +361,10 @@ class Settings:
             raise ValueError("AGENT_KEYS_JSON required in production")
         if env == "production" and any(len(key) < 24 for key in keys):
             raise ValueError("Use strong production API keys")
-        provider = os.getenv("AGENT_MODEL_PROVIDER", "offline").lower()
-        if provider not in MODEL_PROVIDERS - {"routed"}:
-            raise ValueError("Unsupported model provider")
-        concurrency = int(os.getenv("AGENT_MAX_PARALLEL", "4"))
-        if not 1 <= concurrency <= 16:
-            raise ValueError("AGENT_MAX_PARALLEL must be 1..16")
+        return env, keys, oidc
+
+    @staticmethod
+    def _rag_credentials(keys, env, oidc):
         try:
             rag_keys = json.loads(os.getenv("AGENT_RAG_KEYS_JSON", "{}"))
         except json.JSONDecodeError as exc:
@@ -380,6 +382,25 @@ class Settings:
             raise ValueError("Different tenants must not share a RAG API key")
         if all(oidc) and not rag_keys:
             raise ValueError("OIDC requires configured tenant RAG credentials")
+        return rag_keys
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        features = Features.from_env()
+        database_url = os.getenv("AGENT_DATABASE_URL")
+        if database_url and not database_url.startswith(("postgresql://", "postgres://")):
+            raise ValueError("AGENT_DATABASE_URL must select PostgreSQL; use AGENT_DB_PATH for SQLite")
+        if database_url:
+            from agentic.pgpool import pool_settings
+            pool_settings()
+        env, keys, oidc = cls._tenant_credentials()
+        provider = os.getenv("AGENT_MODEL_PROVIDER", "offline").lower()
+        if provider not in MODEL_PROVIDERS - {"routed"}:
+            raise ValueError("Unsupported model provider")
+        concurrency = int(os.getenv("AGENT_MAX_PARALLEL", "4"))
+        if not 1 <= concurrency <= 16:
+            raise ValueError("AGENT_MAX_PARALLEL must be 1..16")
+        rag_keys = cls._rag_credentials(keys, env, oidc)
         lease = float(os.getenv("AGENT_LEASE_SECONDS", "180"))
         heartbeat = float(os.getenv("AGENT_HEARTBEAT_SECONDS", str(min(30, lease / 4))))
         timeout = float(os.getenv("AGENT_STEP_TIMEOUT_SECONDS", "300"))

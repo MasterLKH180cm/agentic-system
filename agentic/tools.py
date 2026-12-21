@@ -43,6 +43,24 @@ def _bounded_tool_json(value: Any, message: str) -> None:
         raise ValueError(message)
 
 
+def _binary_operation(node, left, right):
+    if isinstance(node.op, ast.Add):
+        value = left + right
+    elif isinstance(node.op, ast.Sub):
+        value = left - right
+    elif isinstance(node.op, ast.Mult):
+        value = left * right
+    elif isinstance(node.op, ast.Div):
+        value = left / right
+    elif isinstance(node.op, ast.Mod):
+        value = left % right
+    else:
+        if abs(right) > 12 or abs(left) > 1_000_000:
+            raise ValueError("Exponentiation out of bounds")
+        value = left**right
+    return value
+
+
 def safe_calculate(expression: str) -> float | int:
     if not isinstance(expression, str) or not 1 <= len(expression) <= 120:
         raise ValueError("Expression length must be 1..120")
@@ -62,20 +80,7 @@ def safe_calculate(expression: str) -> float | int:
             node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow)
         ):
             left, right = evaluate(node.left, depth + 1), evaluate(node.right, depth + 1)
-            if isinstance(node.op, ast.Add):
-                value = left + right
-            elif isinstance(node.op, ast.Sub):
-                value = left - right
-            elif isinstance(node.op, ast.Mult):
-                value = left * right
-            elif isinstance(node.op, ast.Div):
-                value = left / right
-            elif isinstance(node.op, ast.Mod):
-                value = left % right
-            else:
-                if abs(right) > 12 or abs(left) > 1_000_000:
-                    raise ValueError("Exponentiation out of bounds")
-                value = left**right
+            value = _binary_operation(node, left, right)
         else:
             raise ValueError("Unsupported arithmetic")
         if not math.isfinite(value) or abs(value) > 1e12:
@@ -269,7 +274,7 @@ class Tools:
         return (specification.get("rag_admission_policy", self.config.rag_admission_policy),
                 specification.get("rag_admission_profile_ids", self.config.rag_admission_profile_ids))
 
-    async def _search(self, job, args, inputs) -> dict:
+    async def _query_rag(self, job, args):
         key = self.config.rag_keys.get(job["tenant"])
         if not key:
             raise PermissionError("No RAG credential for workflow tenant")
@@ -306,9 +311,10 @@ class Tools:
                 if len(body) + len(chunk) > 1_000_000:
                     raise ValueError("RAG response exceeds size limit")
                 body.extend(chunk)
-            data = strict_json_loads(body)
-        if not isinstance(data, dict):
-            raise ValueError("Invalid RAG response")
+            return strict_json_loads(body)
+
+    @staticmethod
+    def _confirm_instant(args, data):
         as_of = args.get("as_of")
         if as_of is not None:
             try:
@@ -317,18 +323,10 @@ class Tools:
                 raise HistoricalScopeError("Historical search requires a RAG server that confirms as_of") from exc
             if confirmed != as_of:
                 raise HistoricalScopeError("RAG response refers to a different historical instant")
-        citations = normalize_citations(data.get("citations", []), requested_instants=[as_of] if as_of else [])
-        if len(citations) > args["top_k"]:
-            raise ValueError("RAG returned more evidence than requested")
-        assessment = parse_assessment(data, len(citations))
-        structured = None
-        if assessment["outcome"] == "success" and assessment["admission"]["basis"] == "structured_exact":
-            structured = normalize_structured(data.get("structured_result"))
-        policy, profiles = self.evidence_policy(job)
-        require_admission(assessment, structured, policy, profiles)
-        strategy = data.get("mode_used")
-        if strategy is not None and (not isinstance(strategy, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", strategy)):
-            raise ValueError("Invalid RAG strategy identifier")
+        return as_of
+
+    @staticmethod
+    def _quarantine(assessment, citations, data):
         quarantined = []
         if assessment["outcome"] == "insufficient_evidence":
             quarantined = [source["chunk_id"] for source in citations]
@@ -342,6 +340,38 @@ class Tools:
                 raise ValueError("Invalid diagnostic source identifiers")
             quarantined = list(dict.fromkeys([*quarantined, *identifiers]))
             citations = []
+        return quarantined, citations
+
+    @staticmethod
+    def _attach_upstream(data, result, strategy):
+        if data.get("engine") is not None:
+            if not isinstance(data["engine"], str) or len(data["engine"]) > 250:
+                raise ValueError("Invalid RAG engine identity")
+            result["engine"] = data["engine"]
+        upstream = upstream_identity(data.get("trace"))
+        if upstream is not None:
+            if upstream["engine"] != strategy:
+                raise ValueError("Reported upstream execution differs from the actual strategy")
+            result["upstream"] = upstream
+
+    async def _search(self, job, args, inputs) -> dict:
+        data = await self._query_rag(job, args)
+        if not isinstance(data, dict):
+            raise ValueError("Invalid RAG response")
+        as_of = self._confirm_instant(args, data)
+        citations = normalize_citations(data.get("citations", []), requested_instants=[as_of] if as_of else [])
+        if len(citations) > args["top_k"]:
+            raise ValueError("RAG returned more evidence than requested")
+        assessment = parse_assessment(data, len(citations))
+        structured = None
+        if assessment["outcome"] == "success" and assessment["admission"]["basis"] == "structured_exact":
+            structured = normalize_structured(data.get("structured_result"))
+        policy, profiles = self.evidence_policy(job)
+        require_admission(assessment, structured, policy, profiles)
+        strategy = data.get("mode_used")
+        if strategy is not None and (not isinstance(strategy, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", strategy)):
+            raise ValueError("Invalid RAG strategy identifier")
+        quarantined, citations = self._quarantine(assessment, citations, data)
         # Only citations returned by the configured, tenant-authenticated RAG API
         # can enter the evidence set; the model never supplies source records.
         observations = [] if structured is None else [structured_observation("structured", structured, as_of)]
@@ -353,23 +383,10 @@ class Tools:
             result["as_of"] = as_of
         if structured is not None:
             result["structured_result"] = structured
-        if data.get("engine") is not None:
-            if not isinstance(data["engine"], str) or len(data["engine"]) > 250:
-                raise ValueError("Invalid RAG engine identity")
-            result["engine"] = data["engine"]
-        upstream = upstream_identity(data.get("trace"))
-        if upstream is not None:
-            if upstream["engine"] != strategy:
-                raise ValueError("Reported upstream execution differs from the actual strategy")
-            result["upstream"] = upstream
+        self._attach_upstream(data, result, strategy)
         return result
 
-    async def _summarize(self, job, args, inputs) -> dict:
-        question = args["question"] or job["goal"]
-        policy, profiles = self.evidence_policy(job)
-        bundle = collect_evidence(inputs, policy=policy, profiles=profiles)
-        if not bundle.sources and not bundle.observations:
-            return refusal_result(bundle.refusal_reason)
+    def _synthesis_options(self, job, bundle):
         schema_kwargs = {}
         system = SYNTHESIS_SYSTEM
         if self.model.config.provider != "offline":
@@ -384,6 +401,15 @@ class Tools:
                        "Use passage evidence to answer the question.")
         if any("as_of" in item for item in bundle.observations):
             system += " Each structured observation's as_of identifies the document snapshot used for that aggregate."
+        return schema_kwargs, system
+
+    async def _summarize(self, job, args, inputs) -> dict:
+        question = args["question"] or job["goal"]
+        policy, profiles = self.evidence_policy(job)
+        bundle = collect_evidence(inputs, policy=policy, profiles=profiles)
+        if not bundle.sources and not bundle.observations:
+            return refusal_result(bundle.refusal_reason)
+        schema_kwargs, system = self._synthesis_options(job, bundle)
         capacity = await run_sync(self.model.input_capacity, system,
                                  tenant=job["tenant"], run_id=job["run_id"], **schema_kwargs)
         prompt, citations, observations = pack_evidence(question, bundle, limit=capacity)

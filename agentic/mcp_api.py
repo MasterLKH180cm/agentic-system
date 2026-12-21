@@ -40,9 +40,7 @@ class ImportRequest(MCPRequest):
     connections: list[ImportConnection] = Field(min_length=1, max_length=32)
 
 
-def install_mcp_api(app, *, config, store, auth, manager) -> None:
-    """Use the same authenticated control plane for UI and JSON configuration."""
-
+def _mcp_dependencies(auth, config):
     def require(scope: str, *, allow_disabled: bool = False):
         def dependency(request: Request, authorization: Annotated[str | None, Header()] = None) -> Principal:
             principal = auth.authenticate(authorization)
@@ -59,37 +57,10 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
     MCPInspector = Annotated[Principal, Depends(require("mcp:read", allow_disabled=True))]
     MCPReader = Annotated[Principal, Depends(require("mcp:read"))]
     MCPAdministrator = Annotated[Principal, Depends(require("mcp:manage"))]
+    return MCPInspector, MCPReader, MCPAdministrator, require
 
-    def failure(exc: Exception) -> HTTPException:
-        # Transport errors and validation errors may contain remote content,
-        # command details, or operator credentials. Do not reflect them.
-        if isinstance(exc, MCPRevisionConflict):
-            return HTTPException(409, "MCP configuration changed; reload before applying this change")
-        if isinstance(exc, PermissionError):
-            return HTTPException(403, "MCP operation is not permitted")
-        if isinstance(exc, LookupError):
-            return HTTPException(404, "MCP connection or target not found")
-        return HTTPException(422, "Invalid MCP configuration or tool grant")
 
-    def connection(tenant: str, connection_id: str) -> dict:
-        row = store.mcp_get(tenant, connection_id)
-        if row is None or row["deleted"]:
-            raise HTTPException(404, "MCP connection not found")
-        return row
-
-    def prepare(tenant: str, definition: dict, previous: dict | None) -> tuple[dict, dict]:
-        target_changed = previous is not None and previous["definition"]["target_id"] != definition.get("target_id")
-        if target_changed:
-            # Old grants cannot be validated against (or transferred to) a new
-            # target, which may expose entirely different tool names.
-            definition = {**definition, "tools": {}}
-        validated = manager.validate_definition(tenant, definition)
-        catalog = previous["catalog"] if previous is not None and not target_changed else {"tools": []}
-        discovered = {tool["name"] for tool in catalog.get("tools", [])}
-        if set(validated.get("tools", {})) - discovered:
-            raise ValueError("Discover tools before configuring grants")
-        return validated, catalog
-
+def _mount_catalog(app, MCPInspector, config, manager, require, MCPReader, store, connection):
     @app.get("/mcp/capabilities")
     def capabilities(principal: MCPInspector) -> dict:
         enabled = config.features.enabled("mcp_client")
@@ -121,6 +92,8 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
     def get_connection(connection_id: ConnectionID, principal: MCPReader) -> dict:
         return connection(principal.tenant, connection_id)
 
+
+def _mount_connection_writes(app, MCPAdministrator, prepare, store, failure, connection):
     @app.post("/mcp/connections", status_code=201)
     def create(payload: CreateConnection, principal: MCPAdministrator) -> dict:
         try:
@@ -148,6 +121,8 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
         except (ValueError, PermissionError, LookupError) as exc:
             raise failure(exc) from exc
 
+
+def _mount_discovery(app, MCPAdministrator, connection, failure, manager, store):
     @app.post("/mcp/connections/{connection_id}/discover")
     async def discover(connection_id: ConnectionID, payload: RevisionRequest, principal: MCPAdministrator) -> dict:
         previous = await run_sync(connection, principal.tenant, connection_id)
@@ -173,6 +148,8 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
         except (ValueError, PermissionError, LookupError) as exc:
             raise failure(exc) from exc
 
+
+def _mount_transfer_and_events(app, MCPAdministrator, store, prepare, failure):
     @app.get("/mcp/export")
     def export(principal: MCPAdministrator) -> dict:
         return {"connections": [{"id": row["id"], "expected_revision": row["revision"],
@@ -195,3 +172,44 @@ def install_mcp_api(app, *, config, store, auth, manager) -> None:
     def events(principal: MCPAdministrator, after: int = Query(default=0, ge=0, le=2**63 - 1),
                limit: int = Query(default=100, ge=1, le=100)) -> list[dict]:
         return store.mcp_events(principal.tenant, after, limit)
+
+
+def install_mcp_api(app, *, config, store, auth, manager) -> None:
+    """Use the same authenticated control plane for UI and JSON configuration."""
+
+    MCPInspector, MCPReader, MCPAdministrator, require = _mcp_dependencies(auth, config)
+
+    def failure(exc: Exception) -> HTTPException:
+        # Transport errors and validation errors may contain remote content,
+        # command details, or operator credentials. Do not reflect them.
+        if isinstance(exc, MCPRevisionConflict):
+            return HTTPException(409, "MCP configuration changed; reload before applying this change")
+        if isinstance(exc, PermissionError):
+            return HTTPException(403, "MCP operation is not permitted")
+        if isinstance(exc, LookupError):
+            return HTTPException(404, "MCP connection or target not found")
+        return HTTPException(422, "Invalid MCP configuration or tool grant")
+
+    def connection(tenant: str, connection_id: str) -> dict:
+        row = store.mcp_get(tenant, connection_id)
+        if row is None or row["deleted"]:
+            raise HTTPException(404, "MCP connection not found")
+        return row
+
+    def prepare(tenant: str, definition: dict, previous: dict | None) -> tuple[dict, dict]:
+        target_changed = previous is not None and previous["definition"]["target_id"] != definition.get("target_id")
+        if target_changed:
+            # Old grants cannot be validated against (or transferred to) a new
+            # target, which may expose entirely different tool names.
+            definition = {**definition, "tools": {}}
+        validated = manager.validate_definition(tenant, definition)
+        catalog = previous["catalog"] if previous is not None and not target_changed else {"tools": []}
+        discovered = {tool["name"] for tool in catalog.get("tools", [])}
+        if set(validated.get("tools", {})) - discovered:
+            raise ValueError("Discover tools before configuring grants")
+        return validated, catalog
+
+    _mount_catalog(app, MCPInspector, config, manager, require, MCPReader, store, connection)
+    _mount_connection_writes(app, MCPAdministrator, prepare, store, failure, connection)
+    _mount_discovery(app, MCPAdministrator, connection, failure, manager, store)
+    _mount_transfer_and_events(app, MCPAdministrator, store, prepare, failure)

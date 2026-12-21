@@ -142,6 +142,40 @@ def refined_query(goal: str) -> str:
     return (query if query != goal else query + " policy")[:2000]
 
 
+def _deterministic_plan(goal, round_number, model, specification, loop):
+    steps = offline_plan(goal)
+    if round_number > 1 and steps[0].tool == "rag.search":
+        suffix = ["", "", " documentation", " reference", " details"][min(round_number, 5) - 1]
+        steps[0].args["question"] = (refined_query(goal) + suffix)[:2000]
+        # Hybrid remains available without a generation provider. Do not
+        # relabel keyword refinement as model-generated RAG-Fusion.
+        steps[0].args["mode"] = "hybrid"
+    if specification is not None:
+        ControlPlane.validate_steps(steps, specification, loop=loop, features=model.config.features,
+                                    online=model.config.provider != "offline")
+    return steps
+
+
+def _validate_plan(response, goal, specification, allowed, loop, permissions):
+    if not response:
+        raise ValueError("Planner returned no valid output")
+    try:
+        parsed = strict_json_loads(response)
+        if not isinstance(parsed, dict) or set(parsed) != {"steps"} or not isinstance(parsed.get("steps"), list):
+            raise TypeError("Planner output must contain a steps array")
+        if not 1 <= len(parsed["steps"]) <= 8:
+            raise ValueError("Planner must create 1 to 8 steps")
+        data = WorkflowIn(goal=goal, steps=[Step.model_validate(s) for s in parsed["steps"]])
+        assert data.steps is not None
+        if any(step.tool == "rag.search" and step.args.get("as_of") is not None for step in data.steps):
+            raise ValueError("Historical search requires a caller-supplied step")
+        ControlPlane.validate_steps(data.steps, specification or {"allowed_tools": sorted(allowed)},
+                                    loop=loop, features=permissions, online=True)
+        return data.steps
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Planner returned invalid or unsafe workflow JSON") from exc
+
+
 async def plan(
     goal: str, model: ModelGateway, *, specification: dict | None = None,
     tenant: str | None = None, run_id: str | None = None, round_number: int = 1,
@@ -150,17 +184,7 @@ async def plan(
     # Standalone synthesis presets leave tool selection to the deterministic planner.
     routes = getattr(model.config, "routes", ())
     if model.config.provider == "offline" or (routes and all(r.solospec_qwen38 or r.local_qwen3 for r in routes)):
-        steps = offline_plan(goal)
-        if round_number > 1 and steps[0].tool == "rag.search":
-            suffix = ["", "", " documentation", " reference", " details"][min(round_number, 5) - 1]
-            steps[0].args["question"] = (refined_query(goal) + suffix)[:2000]
-            # Hybrid remains available without a generation provider. Do not
-            # relabel keyword refinement as model-generated RAG-Fusion.
-            steps[0].args["mode"] = "hybrid"
-        if specification is not None:
-            ControlPlane.validate_steps(steps, specification, loop=loop, features=model.config.features,
-                                        online=model.config.provider != "offline")
-        return steps
+        return _deterministic_plan(goal, round_number, model, specification, loop)
     permissions = getattr(model.config, "features", Features())
     snapshot = (specification or {}).get("feature_flags")
     effective = Features(permissions.effective(snapshot))
@@ -191,20 +215,4 @@ async def plan(
     message = _planning_message(goal, allowed, planning_specification, round_number, feedback, memory,
                                 response_schema, constrained=constrained)
     response = await model.complete(SYSTEM, message, **kwargs)
-    if not response:
-        raise ValueError("Planner returned no valid output")
-    try:
-        parsed = strict_json_loads(response)
-        if not isinstance(parsed, dict) or set(parsed) != {"steps"} or not isinstance(parsed.get("steps"), list):
-            raise TypeError("Planner output must contain a steps array")
-        if not 1 <= len(parsed["steps"]) <= 8:
-            raise ValueError("Planner must create 1 to 8 steps")
-        data = WorkflowIn(goal=goal, steps=[Step.model_validate(s) for s in parsed["steps"]])
-        assert data.steps is not None
-        if any(step.tool == "rag.search" and step.args.get("as_of") is not None for step in data.steps):
-            raise ValueError("Historical search requires a caller-supplied step")
-        ControlPlane.validate_steps(data.steps, specification or {"allowed_tools": sorted(allowed)},
-                                    loop=loop, features=permissions, online=True)
-        return data.steps
-    except (ValueError, TypeError, KeyError) as exc:
-        raise ValueError("Planner returned invalid or unsafe workflow JSON") from exc
+    return _validate_plan(response, goal, specification, allowed, loop, permissions)

@@ -54,36 +54,7 @@ def permissions(local: Features, remote: dict) -> Features:
     return effective
 
 
-def create_server(features: Features | None = None, *, business: bool = False):
-    local = features if features is not None else Features.from_env()
-    local.require("mcp")
-    remote = remote_capabilities()
-    effective = permissions(local, remote)
-    try:
-        from mcp.server.fastmcp import FastMCP
-    except ImportError as exc:
-        raise SystemExit("Install MCP support: uv sync --locked --extra mcp (include other selected extras)") from exc
-    server = FastMCP("agentic-workflows")
-
-    def checked(*, submitting=False):
-        current = remote_capabilities()
-        allowed = permissions(local, current)
-        if submitting:
-            allowed.require("dag")
-            if current["model"]["provider"] != "offline":
-                allowed.require("model_generation")
-
-    if effective.enabled("dag") and (remote["model"]["provider"] == "offline"
-                                      or effective.enabled("model_generation")):
-        @server.tool()
-        def start_research_workflow(goal: str) -> dict:
-            """Start an allowlisted, tenant-scoped workflow; does not approve side effects."""
-            checked(submitting=True)
-            with httpx.Client(timeout=100, trust_env=False) as client:
-                response = client.post(BASE_URL + "/workflows", headers=HEADERS, json={"goal": goal})
-                response.raise_for_status()
-                return response.json()
-
+def _mount_business_tools(business, remote, effective, local, server):
     if business and remote["features"].get("mcp_client") is True and effective.enabled("mcp_client") and effective.enabled("dag"):
         def check_business():
             fresh = remote_capabilities()
@@ -123,6 +94,38 @@ def create_server(features: Features | None = None, *, business: bool = False):
                 response.raise_for_status()
                 return response.json()
 
+
+def create_server(features: Features | None = None, *, business: bool = False):
+    local = features if features is not None else Features.from_env()
+    local.require("mcp")
+    remote = remote_capabilities()
+    effective = permissions(local, remote)
+    try:
+        from mcp.server.fastmcp import FastMCP
+    except ImportError as exc:
+        raise SystemExit("Install MCP support: uv sync --locked --extra mcp (include other selected extras)") from exc
+    server = FastMCP("agentic-workflows")
+
+    def checked(*, submitting=False):
+        current = remote_capabilities()
+        allowed = permissions(local, current)
+        if submitting:
+            allowed.require("dag")
+            if current["model"]["provider"] != "offline":
+                allowed.require("model_generation")
+
+    if effective.enabled("dag") and (remote["model"]["provider"] == "offline"
+                                      or effective.enabled("model_generation")):
+        @server.tool()
+        def start_research_workflow(goal: str) -> dict:
+            """Start an allowlisted, tenant-scoped workflow; does not approve side effects."""
+            checked(submitting=True)
+            with httpx.Client(timeout=100, trust_env=False) as client:
+                response = client.post(BASE_URL + "/workflows", headers=HEADERS, json={"goal": goal})
+                response.raise_for_status()
+                return response.json()
+
+    _mount_business_tools(business, remote, effective, local, server)
     @server.tool()
     def get_workflow_status(workflow_id: str) -> dict:
         """Inspect a workflow, tool outputs, and citations."""

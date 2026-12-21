@@ -52,6 +52,40 @@ def merge_source_scope(previous: dict, current: dict) -> dict:
     return merged
 
 
+def _source_metadata(source, item):
+    for key, limit in (("title", 200), ("source", 500), ("section", 200), ("revision", 100),
+                       ("profile_id", 100), ("origin_source", 100), ("origin_chunk_id", 200)):
+        if source.get(key) is not None:
+            if not isinstance(source[key], str):
+                raise ValueError("Invalid source metadata")
+            item[key] = source[key][:limit]
+    for key in ("start_char", "end_char"):
+        if source.get(key) is not None:
+            if type(source[key]) is not int or source[key] < 0:
+                raise ValueError("Invalid source offset")
+            item[key] = source[key]
+
+
+def _source_provenance(source, requested_instants, item):
+    instants = source.get("requested_as_of", []) if requested_instants is None else requested_instants
+    if not isinstance(instants, list) or len(instants) > 256:
+        raise ValueError("Invalid historical query scope")
+    if instants:
+        item["requested_as_of"] = sorted({utc_instant(instant) for instant in instants})
+        if item.get("origin_source") == "local" and item.get("revision") and {"valid_from", "valid_to"} <= source.keys():
+            item["valid_from"] = utc_instant(source["valid_from"])
+            item["valid_to"] = None if source["valid_to"] is None else utc_instant(source["valid_to"])
+            check_revision_interval(item)
+    if source.get("source_run_id") is not None:
+        if not isinstance(source["source_run_id"], str) or len(source["source_run_id"]) > 80:
+            raise ValueError("Invalid memory provenance")
+        item["source_run_id"] = source["source_run_id"]
+    if "score" in source:
+        if type(source["score"]) not in (int, float) or not math.isfinite(source["score"]):
+            raise ValueError("Invalid source score")
+        item["score"] = source["score"]
+
+
 def normalize_citations(value, *, requested_instants: list[str] | None = None) -> list[dict]:
     if not isinstance(value, list) or len(value) > 20:
         raise ValueError("Invalid citation list")
@@ -66,36 +100,10 @@ def normalize_citations(value, *, requested_instants: list[str] | None = None) -
             raise ValueError("Citation requires a document ID and source text")
         item = {"chunk_id": identifier, "document_id": document, "text": text[:4000],
                 "text_truncated": len(text) > 4000 or bool(source.get("text_truncated"))}
-        for key, limit in (("title", 200), ("source", 500), ("section", 200), ("revision", 100),
-                           ("profile_id", 100), ("origin_source", 100), ("origin_chunk_id", 200)):
-            if source.get(key) is not None:
-                if not isinstance(source[key], str):
-                    raise ValueError("Invalid source metadata")
-                item[key] = source[key][:limit]
-        for key in ("start_char", "end_char"):
-            if source.get(key) is not None:
-                if type(source[key]) is not int or source[key] < 0:
-                    raise ValueError("Invalid source offset")
-                item[key] = source[key]
+        _source_metadata(source, item)
         # At the RAG boundary only the caller sets query scope. Revalidate it
         # from persisted citations when gathering downstream evidence.
-        instants = source.get("requested_as_of", []) if requested_instants is None else requested_instants
-        if not isinstance(instants, list) or len(instants) > 256:
-            raise ValueError("Invalid historical query scope")
-        if instants:
-            item["requested_as_of"] = sorted({utc_instant(instant) for instant in instants})
-            if item.get("origin_source") == "local" and item.get("revision") and {"valid_from", "valid_to"} <= source.keys():
-                item["valid_from"] = utc_instant(source["valid_from"])
-                item["valid_to"] = None if source["valid_to"] is None else utc_instant(source["valid_to"])
-                check_revision_interval(item)
-        if source.get("source_run_id") is not None:
-            if not isinstance(source["source_run_id"], str) or len(source["source_run_id"]) > 80:
-                raise ValueError("Invalid memory provenance")
-            item["source_run_id"] = source["source_run_id"]
-        if "score" in source:
-            if type(source["score"]) not in (int, float) or not math.isfinite(source["score"]):
-                raise ValueError("Invalid source score")
-            item["score"] = source["score"]
+        _source_provenance(source, requested_instants, item)
         if identifier in output and (output[identifier]["document_id"], output[identifier]["text"]) != (document, item["text"]):
             raise ValueError("Conflicting source identity")
         output[identifier] = merge_source_scope(output[identifier], item) if identifier in output else item
@@ -156,10 +164,8 @@ def structured_observation(step: str, structured: dict, as_of: str | None) -> di
     return observation
 
 
-def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: list | tuple = ()) -> EvidenceBundle:
-    """Two passes prevent a refused source being revived through another wrapper."""
-    bundle, nodes = EvidenceBundle(), []
-
+def _evidence_nodes(inputs):
+    nodes = []
     def walk(name, result, depth=0, blocked=False):
         if not isinstance(result, dict):
             return
@@ -175,6 +181,10 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
 
     for name, result in inputs.items():
         walk(str(name), result)
+    return nodes
+
+
+def _quarantine_sources(nodes, bundle):
     for _, result, blocked in nodes:
         identifiers = result.get("quarantined_ids", [])
         if not isinstance(identifiers, list) or len(identifiers) > 480 or any(
@@ -188,80 +198,108 @@ def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: l
             reason = result.get("refusal_reason") or (retrieval.get("refusal_reason") if isinstance(retrieval, dict) else None)
             bundle.refusal_reasons.append(reason if reason in REFUSAL_REASONS else "model_rejected")
 
+
+def _inherited_observations(result, structured):
+    inherited = result.get("observations", [])
+    if not isinstance(inherited, list) or len(inherited) > 24:
+        raise ValueError("Invalid inherited observations")
+    inherited_structured = next((item for item in inherited if isinstance(item, dict)
+                                 and item.get("kind") == "structured"), None)
+    exact_provenance = structured
+    if exact_provenance is None and inherited_structured is not None:
+        exact_provenance = normalize_structured({
+            "aggregate": {key: inherited_structured.get(key) for key in ("operation", "field", "value", "matched_rows")},
+            "provenance": inherited_structured.get("provenance"),
+        })
+    return inherited, exact_provenance
+
+
+def _retrieval_assessment(result, sources):
+    assessment = None
+    if "retrieval" in result:
+        if not isinstance(result["retrieval"], dict):
+            raise ValueError("Invalid persisted retrieval assessment")
+        assessment = parse_assessment(result["retrieval"], len(sources))
+    elif any(key in result for key in ("admission", "supported", "mode_used", "requested_strategy", "generation")):
+        assessment = parse_assessment(result, len(sources))
+    return assessment
+
+
+def _merge_citation(bundle, identifier, source, source_assessment):
+    existing = bundle.sources.get(identifier)
+    if existing and (existing["document_id"], existing["text"]) != (source["document_id"], source["text"]):
+        short, long = sorted((existing, source), key=lambda item: len(item["text"]))
+        if (short["document_id"] != long["document_id"] or not short.get("text_truncated")
+                or not long["text"].startswith(short["text"])):
+            raise ValueError("Conflicting source identity")
+        existing, source = short, long
+    bundle.sources[identifier] = merge_source_scope(existing, source) if existing else source
+    if source_assessment is not None:
+        bundle.admissions[identifier] = source_assessment
+
+
+def _collect_observations(structured, assessment, bundle, name, result, inherited):
+    if structured is not None:
+        if assessment is None or assessment["admission"]["basis"] != "structured_exact":
+            raise ValueError("Structured observations require exact admission")
+        bundle.observations.append(structured_observation(name, structured, result.get("as_of")))
+    if type(result.get("value")) in (int, float) and math.isfinite(result["value"]):
+        bundle.observations.append({"step": name, "kind": "arithmetic", "value": result["value"],
+                                    "expression": str(result.get("expression", "value"))[:120]})
+    for observation in inherited:
+        if not isinstance(observation, dict) or observation.get("kind") not in {"arithmetic", "structured"}:
+            raise ValueError("Invalid inherited observation")
+        if observation["kind"] == "structured":
+            value = normalize_structured({"aggregate": {key: observation.get(key) for key in (
+                "operation", "field", "value", "matched_rows")}, "provenance": observation.get("provenance")})
+            bundle.observations.append(structured_observation(name, value, observation.get("as_of")))
+        else:
+            if type(observation.get("value")) not in (int, float) or not math.isfinite(observation["value"]):
+                raise ValueError("Invalid inherited arithmetic value")
+            bundle.observations.append({"step": name, "kind": "arithmetic", "value": observation["value"],
+                                        "expression": str(observation.get("expression", "value"))[:120]})
+
+
+def _collect_sources(result, sources, bundle, assessment, exact_provenance, policy, profiles, structured):
+    admissions = result.get("source_admissions", {})
+    if not isinstance(admissions, dict) or set(admissions) - {s["chunk_id"] for s in sources}:
+        raise ValueError("Invalid inherited source admission")
+    for source in sources:
+        identifier = source["chunk_id"]
+        if identifier in bundle.quarantined_ids:
+            continue
+        source_assessment = assessment
+        if source_assessment is None and identifier in admissions:
+            source_assessment = RetrievalAssessment.model_validate(admissions[identifier]).model_dump()
+            if source_assessment["outcome"] != "success":
+                raise ValueError("Refused source cannot be inherited by a successful summary")
+            require_admission(source_assessment, exact_provenance, policy, profiles)
+        memory_source = result.get("search_type") == "lexical" and identifier.startswith("memory:")
+        if source_assessment is None and not memory_source:
+            source_assessment = legacy_assessment(len(sources))
+            require_admission(source_assessment, structured, policy, profiles)
+        _merge_citation(bundle, identifier, source, source_assessment)
+
+
+def collect_evidence(inputs: dict, *, policy: str = "compatibility", profiles: list | tuple = ()) -> EvidenceBundle:
+    """Two passes prevent a refused source being revived through another wrapper."""
+    bundle = EvidenceBundle()
+    nodes = _evidence_nodes(inputs)
+    _quarantine_sources(nodes, bundle)
     for name, result, blocked in nodes:
         if blocked:
             continue
         sources = normalize_citations(result.get("citations", []))
         structured = normalize_structured(result.get("structured_result"))
-        inherited = result.get("observations", [])
-        if not isinstance(inherited, list) or len(inherited) > 24:
-            raise ValueError("Invalid inherited observations")
-        inherited_structured = next((item for item in inherited if isinstance(item, dict)
-                                     and item.get("kind") == "structured"), None)
-        exact_provenance = structured
-        if exact_provenance is None and inherited_structured is not None:
-            exact_provenance = normalize_structured({
-                "aggregate": {key: inherited_structured.get(key) for key in ("operation", "field", "value", "matched_rows")},
-                "provenance": inherited_structured.get("provenance"),
-            })
-        assessment = None
-        if "retrieval" in result:
-            if not isinstance(result["retrieval"], dict):
-                raise ValueError("Invalid persisted retrieval assessment")
-            assessment = parse_assessment(result["retrieval"], len(sources))
-        elif any(key in result for key in ("admission", "supported", "mode_used", "requested_strategy", "generation")):
-            assessment = parse_assessment(result, len(sources))
+        inherited, exact_provenance = _inherited_observations(result, structured)
+        assessment = _retrieval_assessment(result, sources)
         if assessment is not None:
             require_admission(assessment, structured, policy, profiles)
             if assessment["outcome"] == "insufficient_evidence":
                 bundle.refusal_reasons.append(assessment["refusal_reason"])
                 continue
-        admissions = result.get("source_admissions", {})
-        if not isinstance(admissions, dict) or set(admissions) - {s["chunk_id"] for s in sources}:
-            raise ValueError("Invalid inherited source admission")
-        for source in sources:
-            identifier = source["chunk_id"]
-            if identifier in bundle.quarantined_ids:
-                continue
-            source_assessment = assessment
-            if source_assessment is None and identifier in admissions:
-                source_assessment = RetrievalAssessment.model_validate(admissions[identifier]).model_dump()
-                if source_assessment["outcome"] != "success":
-                    raise ValueError("Refused source cannot be inherited by a successful summary")
-                require_admission(source_assessment, exact_provenance, policy, profiles)
-            memory_source = result.get("search_type") == "lexical" and identifier.startswith("memory:")
-            if source_assessment is None and not memory_source:
-                source_assessment = legacy_assessment(len(sources))
-                require_admission(source_assessment, structured, policy, profiles)
-            existing = bundle.sources.get(identifier)
-            if existing and (existing["document_id"], existing["text"]) != (source["document_id"], source["text"]):
-                short, long = sorted((existing, source), key=lambda item: len(item["text"]))
-                if (short["document_id"] != long["document_id"] or not short.get("text_truncated")
-                        or not long["text"].startswith(short["text"])):
-                    raise ValueError("Conflicting source identity")
-                existing, source = short, long
-            bundle.sources[identifier] = merge_source_scope(existing, source) if existing else source
-            if source_assessment is not None:
-                bundle.admissions[identifier] = source_assessment
-        if structured is not None:
-            if assessment is None or assessment["admission"]["basis"] != "structured_exact":
-                raise ValueError("Structured observations require exact admission")
-            bundle.observations.append(structured_observation(name, structured, result.get("as_of")))
-        if type(result.get("value")) in (int, float) and math.isfinite(result["value"]):
-            bundle.observations.append({"step": name, "kind": "arithmetic", "value": result["value"],
-                                        "expression": str(result.get("expression", "value"))[:120]})
-        for observation in inherited:
-            if not isinstance(observation, dict) or observation.get("kind") not in {"arithmetic", "structured"}:
-                raise ValueError("Invalid inherited observation")
-            if observation["kind"] == "structured":
-                value = normalize_structured({"aggregate": {key: observation.get(key) for key in (
-                    "operation", "field", "value", "matched_rows")}, "provenance": observation.get("provenance")})
-                bundle.observations.append(structured_observation(name, value, observation.get("as_of")))
-            else:
-                if type(observation.get("value")) not in (int, float) or not math.isfinite(observation["value"]):
-                    raise ValueError("Invalid inherited arithmetic value")
-                bundle.observations.append({"step": name, "kind": "arithmetic", "value": observation["value"],
-                                            "expression": str(observation.get("expression", "value"))[:120]})
+        _collect_sources(result, sources, bundle, assessment, exact_provenance, policy, profiles, structured)
+        _collect_observations(structured, assessment, bundle, name, result, inherited)
     if len(bundle.sources) > 20 or len(bundle.observations) > 48:
         raise ValueError("Combined evidence exceeds the finite source/observation limit")
     return bundle
@@ -340,6 +378,22 @@ SYNTHESIS_SYSTEM = (
 )
 
 
+def _validate_json_tree(result):
+    pending = [(result, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if depth > 64:
+            raise ValueError("JSON response exceeds nesting limit")
+        if isinstance(item, dict):
+            for key, child in item.items():
+                key.encode("utf-8")
+                pending.append((child, depth + 1))
+        elif isinstance(item, list):
+            pending.extend((child, depth + 1) for child in item)
+        elif isinstance(item, str):
+            item.encode("utf-8")
+
+
 def strict_json_loads(value: str | bytes):
     def unique(pairs):
         result = {}
@@ -363,19 +417,7 @@ def strict_json_loads(value: str | bytes):
                             parse_float=finite_float)
         # JSON escape sequences can decode to lone surrogates. These cannot be
         # persisted or emitted as UTF-8, even when the original bytes are valid.
-        pending = [(result, 0)]
-        while pending:
-            item, depth = pending.pop()
-            if depth > 64:
-                raise ValueError("JSON response exceeds nesting limit")
-            if isinstance(item, dict):
-                for key, child in item.items():
-                    key.encode("utf-8")
-                    pending.append((child, depth + 1))
-            elif isinstance(item, list):
-                pending.extend((child, depth + 1) for child in item)
-            elif isinstance(item, str):
-                item.encode("utf-8")
+        _validate_json_tree(result)
         return result
     except UnicodeError:
         raise ValueError("Invalid Unicode in JSON response") from None

@@ -585,3 +585,18 @@ def test_historical_reads_reconcile_a_newly_closed_revision(reverse):
         normalize_citations([{**opened, "requested_as_of": [closed["valid_to"]]}, closed])
     with pytest.raises(ValueError, match="Conflicting historical"):
         normalize_citations([closed, {**closed, "valid_to": "2025-01-01T00:00:00Z"}])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.unit
+def test_nested_refusal_blocks_duplicate_evidence_in_either_order(reverse):
+    independent = {**SOURCE, "chunk_id": "c2", "document_id": "independent", "text": "Separate fact."}
+    items = [
+        ("answer", {"citations": [SOURCE, independent]}),
+        ("refused", {"outcome": "insufficient_evidence", "refusal_reason": "model_rejected",
+                     "outputs": {"child": {"citations": [SOURCE]}}}),
+    ]
+    bundle = collect_evidence(dict(reversed(items) if reverse else items))
+    assert bundle.quarantined_ids == {"c1"}
+    assert set(bundle.sources) == {"c2"}
+    assert "c1" not in bundle.admissions

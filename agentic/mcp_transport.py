@@ -84,6 +84,26 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
             terminate(force=True)
 
 
+async def _read_messages(incoming_send, process, types, SessionMessage):
+    async with incoming_send:
+        while True:
+            try:
+                line = await process.stdout.readline()
+            except ValueError:
+                raise MCPWireError("MCP stdio frame exceeds the wire limit") from None
+            if not line:
+                break
+            if len(line) > MAX_WIRE_BYTES or not line.endswith(b"\n"):
+                raise MCPWireError("MCP stdio frame is oversized or incomplete")
+            if not line.strip():
+                continue
+            try:
+                message = types.JSONRPCMessage.model_validate_json(line)
+            except ValueError:
+                raise MCPWireError("MCP server sent an invalid protocol frame") from None
+            await incoming_send.send(SessionMessage(message))
+
+
 @asynccontextmanager
 async def bounded_stdio(target, env: dict[str, str]):
     from mcp import types
@@ -102,25 +122,6 @@ async def bounded_stdio(target, env: dict[str, str]):
     incoming_send, incoming_receive = anyio.create_memory_object_stream(0)
     outgoing_send, outgoing_receive = anyio.create_memory_object_stream(0)
 
-    async def read_messages():
-        async with incoming_send:
-            while True:
-                try:
-                    line = await process.stdout.readline()
-                except ValueError:
-                    raise MCPWireError("MCP stdio frame exceeds the wire limit") from None
-                if not line:
-                    break
-                if len(line) > MAX_WIRE_BYTES or not line.endswith(b"\n"):
-                    raise MCPWireError("MCP stdio frame is oversized or incomplete")
-                if not line.strip():
-                    continue
-                try:
-                    message = types.JSONRPCMessage.model_validate_json(line)
-                except ValueError:
-                    raise MCPWireError("MCP server sent an invalid protocol frame") from None
-                await incoming_send.send(SessionMessage(message))
-
     async def write_messages():
         async with outgoing_receive:
             async for message in outgoing_receive:
@@ -132,7 +133,7 @@ async def bounded_stdio(target, env: dict[str, str]):
 
     try:
         async with anyio.create_task_group() as tasks:
-            tasks.start_soon(read_messages)
+            tasks.start_soon(_read_messages, incoming_send, process, types, SessionMessage)
             tasks.start_soon(write_messages)
             try:
                 yield incoming_receive, outgoing_send
