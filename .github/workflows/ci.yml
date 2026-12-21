@@ -60,7 +60,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -146,7 +146,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -327,7 +327,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - name: Put the sibling RAGs build context in place
         run: |
@@ -395,7 +395,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
       - uses: actions/setup-python@v5
         with:
@@ -535,7 +535,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -598,7 +598,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -704,7 +704,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 4c511d8141831175f4a7b0e5128f73ab48246279 # tested knowledge plane, MCP bridge and model runtimes
+          ref: c6275b6c7dce889b7b5c8b4dd1c2bbba7cb7195e # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
           persist-credentials: false
       - uses: actions/setup-python@v5
