@@ -1,0 +1,30 @@
+# OpenTelemetry Collector core 0.165.0. Bind only to a private network.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:QUALITY_OTLP_LISTEN:-127.0.0.1:4318}
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+  batch:
+    timeout: 1s
+    send_batch_size: 128
+exporters:
+  otlphttp/phoenix:
+    endpoint: ${env:PHOENIX_COLLECTOR_ENDPOINT:-http://127.0.0.1:6006}
+    headers:
+      Authorization: "Bearer ${env:PHOENIX_API_KEY}"
+  debug:
+    verbosity: basic
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/phoenix]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug]

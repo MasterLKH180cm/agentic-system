@@ -121,6 +121,7 @@ class FaultProxy:
                         body = json.dumps(unscoped).encode()
                     with httpx.Client(timeout=10, trust_env=False) as client:
                         result = client.post(owner.rag_url + "/query", content=body, headers={
+                            **({"traceparent": self.headers["traceparent"]} if "traceparent" in self.headers else {}),
                             "Authorization": self.headers.get("Authorization", ""),
                             "Content-Type": "application/json", "Accept-Encoding": "identity",
                         })
@@ -165,7 +166,8 @@ class FaultProxy:
 
 class Services:
     def __init__(self, *, step_timeout=7, postgres=None, rag_postgres=None, agent_env=None,
-                 agent_root=ROOT, rag_root=ROOT):
+                 agent_root=ROOT, rag_root=ROOT, rag_env=None):
+        self.rag_env = rag_env or {}
         self.step_timeout, self.postgres, self.rag_postgres = step_timeout, postgres, rag_postgres
         self.agent_env = agent_env or {}
         self.agent_root, self.rag_root = Path(agent_root), Path(rag_root)
@@ -220,6 +222,7 @@ class Services:
             if self.rag_postgres:
                 self.env["RAGS_DATABASE_URL"] = self.rag_postgres
             self.client = self.stack.enter_context(httpx.Client(timeout=15, trust_env=False))
+            self.env.update(self.rag_env)
             rag = self.start("rag", [sys.executable, "-m", "uvicorn", "rags.api:app", "--host", "127.0.0.1",
                                      "--port", self.rag_url.rsplit(":", 1)[1]])
             self.ready(self.rag_url, rag)

@@ -286,9 +286,11 @@ class Store:
                 "SELECT id,tool,args,depends_on,status,attempts,approval_required,"
                 "approved,result,error,checkpoint,deadline_at FROM steps WHERE run_id=? ORDER BY ordinal,id", (run_id,)
             ).fetchall()
+            specification = json.loads(run["specification"])
+            specification.pop("_traceparent", None)
             return {
                 **dict(run),
-                "specification": json.loads(run["specification"]),
+                "specification": specification,
                 "steps": [
                     {
                         **dict(s),

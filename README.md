@@ -27,6 +27,8 @@ An [optional shared LiteLLM gateway](docs/LITELLM.md) connects generation in
 both applications; default Agentic generation stays offline and RAG embeddings
 stay local unless explicitly configured otherwise.
 
+[Trace workflows in Phoenix or LangSmith, audit tool calls and test routing prompts](docs/AI_QUALITY.md) · [Implementation plan](docs/AI_QUALITY_PLAN.md)
+
 ## Contents
 
 - [Technical specifications — models, embeddings, tokenizers, MCP and tools](#technical-specifications)

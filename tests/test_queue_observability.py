@@ -47,3 +47,31 @@ def test_stream_snapshot_is_scoped_paged_and_does_not_read_full_step_payloads(tm
     assert "74 + 8" not in json.dumps(run) and "specification" not in run
     last_events, _ = read_stream_page(store, "owner", run_id, events[199]["id"])
     assert [e["payload"]["index"] for e in last_events] == list(range(199, 205))
+
+
+@pytest.mark.integration
+def test_private_parent_survives_reopen_and_idempotent_submission(tmp_path):
+    path = str(tmp_path / "queue.db")
+    store = Store(path)
+    spec = {"_traceparent": f"00-{'1'*32}-{'2'*16}-01"}
+    data = WorkflowIn(goal="arithmetic", idempotency_key="deduplicate-trace", steps=[
+        {"id": "calc", "tool": "math.calculate", "args": {"expression": "10 + 1"}}])
+    run = store.submit("owner", data, specification=spec)
+    assert store.submit("owner", data, specification={"_traceparent": "other"})["duplicate"]
+    restored = Store(path)
+    assert restored.get("owner", run["id"])["specification"] == {}
+    assert "_traceparent" not in json.dumps(restored.events("owner", run["id"]))
+    assert restored.claim()["specification"] == spec
+
+
+@pytest.mark.unit
+def test_context_is_single_header_and_preserves_sampling():
+    from opentelemetry import trace
+    from agentic.telemetry import parent_context, trace_headers
+    assert trace_headers(False) == {}
+    for flags in ("00", "01"):
+        value = f"00-{'a'*32}-{'b'*16}-{flags}"
+        with trace.use_span(trace.get_current_span(parent_context(value))):
+            assert trace_headers(True) == {"traceparent": value}
+    for value in (42, "invalid", f"00-{'0'*32}-{'b'*16}-01"):
+        assert not trace.get_current_span(parent_context(value)).get_span_context().is_valid

@@ -20,7 +20,7 @@ from agentic.model import ModelGateway
 from agentic.queue_view import queue_summary
 from agentic.schemas import ApprovalIn, MemoryIn, NAME_PATTERN, REGISTRY_MODELS, WorkflowIn
 from agentic.store import QueueFull, Store
-from agentic.telemetry import install_telemetry
+from agentic.telemetry import install_telemetry, trace_headers
 from agentic.tools import Tools
 
 
@@ -121,6 +121,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if payload.steps or payload.workflow_id:
                     control.validate_steps(compiled.steps, specification, features=config.features,
                                            online=config.provider != "offline")
+            parent = trace_headers(app.state.telemetry.enabled).get("traceparent")
+            if parent:
+                specification["_traceparent"] = parent
             result = await run_sync(
                 store.submit, tenant, compiled, specification=specification,
                 request_hash=store.fingerprint(payload), max_queued_runs=config.max_queued_runs,

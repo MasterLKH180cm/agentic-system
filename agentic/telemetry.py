@@ -72,6 +72,7 @@ class Telemetry:
         from opentelemetry.trace import Status, StatusCode
         attrs = {k: v for k, v in (attributes or {}).items()
                  if k in SAFE_ATTRIBUTES and isinstance(v, (str, int, float, bool))}
+        attrs["openinference.span.kind"] = {"model.request": "LLM", "workflow.step": "TOOL"}.get(name, "CHAIN")
         started = time.monotonic()
         with self.tracer.start_as_current_span(name, attributes=attrs, context=context,
                                               record_exception=False, set_status_on_exception=False) as active:
@@ -105,8 +106,29 @@ def get_telemetry(allowed: bool | None = None) -> Telemetry:
     return Telemetry(allowed)
 
 
-def span(name: str, attributes: dict | None = None, *, allowed: bool | None = None):
-    return get_telemetry(allowed).span(name, attributes)
+def trace_headers(enabled: bool) -> dict[str, str]:
+    """Carry only W3C IDs and sampling flags across the queue and RAG boundary."""
+    if not enabled:
+        return {}
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+    carrier: dict[str, str] = {}
+    TraceContextTextMapPropagator().inject(carrier)
+    return {"traceparent": carrier["traceparent"]} if "traceparent" in carrier else {}
+
+
+def parent_context(value):
+    from opentelemetry.context import Context
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+    empty = Context()
+    if not isinstance(value, str) or len(value) != 55 or not value.startswith("00-"):
+        return empty
+    return TraceContextTextMapPropagator().extract({"traceparent": value}, context=empty)
+
+
+def span(name: str, attributes: dict | None = None, *, allowed: bool | None = None, parent=None):
+    telemetry = get_telemetry(allowed)
+    context = parent_context(parent) if telemetry.enabled and parent is not None else None
+    return telemetry.span(name, attributes, context=context)
 
 
 def install_telemetry(app, *, allowed: bool | None = None):
@@ -117,8 +139,8 @@ def install_telemetry(app, *, allowed: bool | None = None):
     async def instrument(request, call_next):
         context = None
         if telemetry.enabled:
-            from opentelemetry.propagate import extract
-            context = extract(dict(request.headers))
+            values = request.headers.getlist("traceparent")
+            context = parent_context(values[0] if len(values) == 1 else None)
         with telemetry.span("http.request", {"http.method": request.method}, context=context) as active:
             response = await call_next(request)
             if active is not None:

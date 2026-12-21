@@ -1,0 +1,11 @@
+# Merge after otel-quality.yaml to send traces to LangSmith instead of Phoenix.
+exporters:
+  otlphttp/langsmith:
+    endpoint: ${env:LANGSMITH_OTLP_ENDPOINT:-https://api.smith.langchain.com/otel}
+    headers:
+      x-api-key: ${env:LANGSMITH_API_KEY}
+      Langsmith-Project: ${env:LANGSMITH_PROJECT:-agentic-system}
+service:
+  pipelines:
+    traces:
+      exporters: [otlphttp/langsmith]

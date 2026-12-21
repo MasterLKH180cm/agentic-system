@@ -58,6 +58,7 @@ class Worker:
                     snapshot = job.get("specification", {}).get("feature_flags")
                     with span("workflow.step", {"run.id": job["run_id"], "step.id": job["id"],
                                                 "tool.name": job["tool"]},
+                              parent=job.get("specification", {}).get("_traceparent"),
                               allowed=self.tools.config.features.enabled("telemetry", snapshot)):
                         result = await self.tools.execute(job, inputs)
                     # A non-yielding handler cannot evade the elapsed deadline.

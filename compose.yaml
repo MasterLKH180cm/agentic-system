@@ -98,6 +98,10 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      RAGS_OTEL_ENABLED: "${RAGS_OTEL_ENABLED:-false}"
+      RAGS_OTEL_ENDPOINT: "${RAGS_OTEL_ENDPOINT}"
+      RAGS_OTEL_ALLOW_INSECURE: "${RAGS_OTEL_ALLOW_INSECURE:-false}"
+      RAGS_OTEL_TRUST_TRACEPARENT: "${RAGS_OTEL_TRUST_TRACEPARENT:-false}"
       RAGS_ENV: "${RAGS_ENV:-production}"
       RAGS_API_KEY: "${RAGS_API_KEY}"
       RAGS_KEYS_JSON: "${RAGS_KEYS_JSON:?Run python scripts/bootstrap_compose.py first}"

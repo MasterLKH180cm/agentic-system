@@ -27,6 +27,7 @@ from agentic.mcp_management import MCPManager
 from agentic.schemas import ALL_TOOLS, ARGUMENT_MODELS, CONDITIONAL_TOOLS, Step, utc_instant
 from agentic.store import LeaseLost, Store
 from agentic.storage_adapters import ArtifactStore
+from agentic.telemetry import get_telemetry, trace_headers
 
 
 def _bounded_tool_json(value: Any, message: str) -> None:
@@ -277,6 +278,10 @@ class Tools:
         for name in ("row_filters", "aggregate", "as_of"):
             if args.get(name):
                 payload[name] = args[name]
+        snapshot = job.get("specification", {}).get("feature_flags")
+        telemetry = get_telemetry(self.config.features.enabled("telemetry", snapshot))
+        headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity",
+                   **trace_headers(telemetry.enabled)}
         # One deadline covers connection, headers and the entire streamed body.
         # Cancellation from the worker's enclosing step deadline still wins.
         async with asyncio.timeout(self.config.rag_timeout_seconds), httpx.AsyncClient(
@@ -284,7 +289,7 @@ class Tools:
         ) as client:
             async with client.stream("POST",
                 self.config.rag_url + "/query",
-                headers={"Authorization": "Bearer " + key, "Accept-Encoding": "identity"},
+                headers=headers,
                 json=payload,
             ) as response:
                 response.raise_for_status()
