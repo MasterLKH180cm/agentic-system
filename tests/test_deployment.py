@@ -42,14 +42,17 @@ def test_generated_credentials_are_private_distinct_and_tenant_aligned(tmp_path,
     env, clients = settings(tmp_path / ".env"), settings(tmp_path / "data/client.env")
     assert stat.S_IMODE((tmp_path / ".env").stat().st_mode) == 0o600
     assert stat.S_IMODE((tmp_path / "data/client.env").stat().st_mode) == 0o600
-    assert json.loads(env["RAGS_KEYS_JSON"]) == {clients["RAGS_API_KEY"]: "local"}
+    assert json.loads(env["RAGS_KEYS_JSON"])[clients["RAGS_API_KEY"]] == "local"
     secrets = [env["POSTGRES_PASSWORD"], env["RAGS_DB_PASSWORD"], clients["RAGS_API_KEY"]]
     if module.FULL_STACK:
         assert json.loads(env["AGENT_KEYS_JSON"]) == {clients["AGENT_API_KEY"]: "local"}
         assert json.loads(env["AGENT_APPROVER_KEYS_JSON"]) == {clients["AGENT_APPROVER_API_KEY"]: "local"}
         assert json.loads(env["AGENT_MCP_ADMIN_KEYS_JSON"]) == {clients["AGENT_MCP_ADMIN_API_KEY"]: "local"}
         assert json.loads(env["AGENT_MCP_TARGETS_JSON"]) == {}
-        assert json.loads(env["AGENT_RAG_KEYS_JSON"]) == {"local": clients["RAGS_API_KEY"]}
+        evidence = json.loads(env["AGENT_RAG_KEYS_JSON"])["local"]
+        assert json.loads(env["RAGS_KEYS_JSON"]) == {clients["RAGS_API_KEY"]: "local", evidence: "local"}
+        assert json.loads(env["RAGS_KEY_ROLES_JSON"]) == {clients["RAGS_API_KEY"]: ["admin"], evidence: ["evidence"]}
+        secrets.append(evidence)
         secrets += [env["AGENT_DB_PASSWORD"], clients["AGENT_API_KEY"], clients["AGENT_APPROVER_API_KEY"],
                     clients["AGENT_MCP_ADMIN_API_KEY"]]
     assert len(set(secrets)) == len(secrets) and all(len(secret) >= 40 for secret in secrets)
@@ -104,3 +107,26 @@ def test_existing_private_config_directory_is_not_widened(tmp_path):
     assert not (tmp_path / ".env").exists()
     assert not (tmp_path / "data/client.env").exists()
     assert not list(config.iterdir())
+
+
+def test_compose_worker_pulses_during_idle_polling(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from agentic.worker import Worker
+
+    heartbeat = tmp_path / "polling"
+    monkeypatch.setenv("AGENT_WORKER_HEARTBEAT", str(heartbeat))
+
+    class PollFinished(Exception):
+        pass
+
+    def claim():
+        assert heartbeat.is_file()
+        assert not stat.S_IMODE(heartbeat.stat().st_mode) & 0o077
+        raise PollFinished
+
+    worker = Worker(SimpleNamespace(claim=claim, lease_seconds=20),
+                    SimpleNamespace(config=SimpleNamespace(step_timeout_seconds=30, heartbeat_seconds=5)))
+    with pytest.raises(PollFinished):
+        asyncio.run(worker.serve())

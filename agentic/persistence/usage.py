@@ -143,22 +143,16 @@ class UsageStore:
             # Unbound usage has no workflow namespace and is excluded. Both
             # sides of the join are tenant-scoped, including legacy default runs.
             if namespaces:
-                namespace = (
-                    "CASE WHEN jsonb_exists(r.specification::jsonb,'memory_namespace') "
-                    "THEN r.specification::jsonb->>'memory_namespace' ELSE 'default' END"
-                    if self.is_postgres
-                    else "CASE WHEN json_type(r.specification,'$.memory_namespace') IS NULL "
-                    "THEN 'default' ELSE json_extract(r.specification,'$.memory_namespace') END"
-                )
-                sql += (
-                    " AND EXISTS (SELECT 1 FROM runs r WHERE r.id=model_usage.run_id "
-                    "AND r.tenant=model_usage.tenant AND "
-                    + namespace
-                    + " IN ("
-                    + ",".join("?" for _ in namespaces)
-                    + "))"
-                )
-                args.extend(namespaces)
+                sql += " AND EXISTS (SELECT 1 FROM runs r WHERE r.id=model_usage.run_id AND r.tenant=model_usage.tenant "
+                if self.is_postgres:
+                    sql += ("AND (CASE WHEN jsonb_exists(r.specification::jsonb,'memory_namespace') "
+                            "THEN r.specification::jsonb->>'memory_namespace' ELSE 'default' END) "
+                            "IN (SELECT jsonb_array_elements_text(?::jsonb)))")
+                else:
+                    sql += ("AND (CASE WHEN json_type(r.specification,'$.memory_namespace') IS NULL "
+                            "THEN 'default' ELSE json_extract(r.specification,'$.memory_namespace') END) "
+                            "IN (SELECT value FROM json_each(?)))")
+                args.append(json.dumps(namespaces))
             else:
                 sql += " AND 1=0"
         with self.connect(read_only=True) as conn:

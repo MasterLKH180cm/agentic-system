@@ -287,6 +287,10 @@ class Tools:
         telemetry = get_telemetry(self.config.features.enabled("telemetry", snapshot))
         headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity",
                    **trace_headers(telemetry.enabled)}
+        integrated = self.config.platform_mode == "integrated"
+        if integrated:
+            headers["X-RAG-Evidence-Contract"] = str(CONTRACT_VERSION)
+            headers["X-RAG-Tenant"] = job["tenant"]
         # One deadline covers connection, headers and the entire streamed body.
         # Cancellation from the worker's enclosing step deadline still wins.
         async with (
@@ -311,7 +315,20 @@ class Tools:
                 if len(body) + len(chunk) > 1_000_000:
                     raise ValueError("RAG response exceeds size limit")
                 body.extend(chunk)
-            return strict_json_loads(body)
+            data = strict_json_loads(body)
+            if integrated:
+                self._check_evidence_contract(response.headers, data, payload)
+            return data
+
+    @staticmethod
+    def _check_evidence_contract(headers, data, payload):
+        if headers.get("X-RAG-Evidence-Contract") != str(CONTRACT_VERSION):
+            raise ValueError("Incompatible RAG evidence contract")
+        if (not isinstance(data, dict) or data.get("question") != payload["question"]
+                or data.get("mode_requested") != payload["mode"] or data.get("mode_used") != payload["mode"]
+                or "answer" not in data or data["answer"] is not None or not isinstance(data.get("admission"), dict)
+                or "outcome" not in data or not isinstance(data.get("citations"), list)):
+            raise ValueError("RAG response does not match the evidence request")
 
     @staticmethod
     def _confirm_instant(args, data):
