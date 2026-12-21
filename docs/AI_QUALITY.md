@@ -9,7 +9,7 @@ a tool or change an active workflow.
 
 ## Follow one workflow from submission through retrieval
 
-Use the [companion RAGs receiver](https://github.com/MasterLKH180cm/RAGs/blob/541be62dcc1e611b9261376ac19c6a8a8836eff4/docs/AI_QUALITY.md) with the trust option enabled only behind
+Use the [companion RAGs receiver](https://github.com/MasterLKH180cm/RAGs/blob/080454ae5da1976f75cedb497ed6e6bdf59b98bd/docs/AI_QUALITY.md) with the trust option enabled only behind
 controlled ingress. Install the Agentic telemetry extra in both API and
 worker environments. For Compose, include telemetry in the existing
 `AGENT_EXTRAS` build list and rebuild both images.
