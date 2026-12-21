@@ -170,3 +170,12 @@ Radon measured `model_routes` at 32 (previously 75). The evidence collector
 remains a priority for subsequent refactoring.
 The measurements describe individual functions. They do not imply a
 corresponding reduction in total program complexity.
+
+## Concurrent SQLite startup
+
+The API and worker may open the same empty database concurrently. Establish
+persistent WAL mode once per store startup, before schema migration. Retry
+only SQLite BUSY/LOCKED responses to this mode change, with capped backoff
+and a 20-second deadline. Other failures abort startup. Normal connections
+retain their 20-second busy timeout and never renegotiate journal mode.
+The PostgreSQL and in-memory paths skip this step.

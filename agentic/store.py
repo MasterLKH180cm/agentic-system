@@ -106,6 +106,34 @@ CREATE INDEX IF NOT EXISTS mcp_events_tenant ON mcp_events(tenant,id);
 """
 
 
+_SQLITE_TIMEOUT = 20
+
+
+def _enable_wal(conn: sqlite3.Connection, *, timeout: float = _SQLITE_TIMEOUT) -> None:
+    """Concurrent first opens can fail a journal upgrade without calling SQLite's busy handler."""
+    deadline = time.monotonic() + timeout
+    delay = 0.005
+    conn.execute("PRAGMA busy_timeout=0")
+    try:
+        while True:
+            try:
+                mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            except sqlite3.OperationalError as exc:
+                # Extended SQLite result codes carry the primary code in the low byte.
+                remaining = deadline - time.monotonic()
+                code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or remaining <= 0:
+                    raise
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 0.1)
+            else:
+                if mode != "wal":
+                    raise sqlite3.OperationalError("SQLite did not enable WAL")
+                return
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={_SQLITE_TIMEOUT * 1000}")
+
+
 class Store(RegistryStore, UsageStore):
     def __init__(
         self, path: str, *, lease_seconds: float = 180, max_attempts: int = 3,
@@ -121,6 +149,8 @@ class Store(RegistryStore, UsageStore):
         if path != ":memory:" and not self.is_postgres:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
+            if not self.is_postgres and path != ":memory:":
+                _enable_wal(conn)
             conn.executescript(SCHEMA)
             conn.execute("BEGIN IMMEDIATE")
             # Additive migration preserves v0.1 runs and their original step order.
@@ -147,13 +177,10 @@ class Store(RegistryStore, UsageStore):
             with connect(self.path, read_only=read_only, serialized=serialized) as conn:
                 yield conn
             return
-        conn = sqlite3.connect(self.path, timeout=20)
+        conn = sqlite3.connect(self.path, timeout=_SQLITE_TIMEOUT)
         try:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("PRAGMA busy_timeout=20000")
-            if self.path != ":memory:":
-                conn.execute("PRAGMA journal_mode=WAL")
             if read_only:
                 conn.execute("PRAGMA query_only=ON")
                 conn.execute("BEGIN")
