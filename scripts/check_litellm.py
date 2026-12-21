@@ -1,7 +1,7 @@
 """Actual pinned LiteLLM + PostgreSQL + verified TLS acceptance, using synthetic models.
 
 Run with the Agentic development environment and a separately installed LiteLLM
-1.110.2 interpreter. AGENT_TEST_POSTGRES_URL must select a disposable test server
+1.114.2 interpreter. AGENT_TEST_POSTGRES_URL must select a disposable test server
 whose role can create databases. The harness creates and drops only its new UUID
 database. It never loads model weights or calls a hosted model.
 """
@@ -223,7 +223,7 @@ def check(args):
             capture_output=True, text=True, timeout=10, check=True,
         ).stdout.strip()
         report["gateway_version"] = version
-        require(version == "1.110.2", "gateway_version_does_not_match_pin")
+        require(version == "1.114.2", "gateway_version_does_not_match_pin")
         runtime = subprocess.run(
             [str(gateway_python), "-c", "from importlib.metadata import version; import json,platform; "
              "print(json.dumps({'python': platform.python_version(), 'packages': "

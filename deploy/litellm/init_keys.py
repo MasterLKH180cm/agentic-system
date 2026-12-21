@@ -120,7 +120,7 @@ def provision(directory: Path, base: str, master: str, *, model_alias: str = ALI
                 raise ProvisionError("Previously provisioned key is absent; explicit operator repair is required")
             request(base.rstrip("/"), "/key/generate", master, context, {
                 "key": key, "key_alias": service + "-generation-v1", "models": [model_alias],
-                # key_type=llm_api expands to all inference APIs in 1.110.2 and
+                # key_type=llm_api expands to all inference APIs in 1.114.2 and
                 # would overwrite this narrower explicit endpoint allowlist.
                 "allowed_routes": ROUTES,
                 "metadata": {"service": service, "deployment_contract": "generation-v1"},

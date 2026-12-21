@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "status": "verified",
+  "image": "ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3",
+  "verified_at": "2026-12-21T13:05:57.336237+00:00",
+  "release_identity_source": "https://github.com/BerriAI/litellm/releases/tag/v1.114.2",
+  "cosign_version": {
+    "gitVersion": "v3.1.4",
+    "gitCommit": "0e48502cf5ef34e2e60bbd3617aa19945712f705",
+    "gitTreeState": "clean",
+    "buildDate": "2026-10-20T17:33:02Z",
+    "goVersion": "go1.27.3",
+    "compiler": "gc",
+    "platform": "linux/amd64"
+  },
+  "cosign_binary_sha256": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa",
+  "compose_source_sha256": "13a760b173ee7f67658056fcd378473394c1a51b67e073fa638db5fd31f1b718",
+  "cosign_output_sha256": "35407877e385a0514c55df0f71f2eec97a883c5d34b418e2ab89b58cc88f8467",
+  "signatures": [
+    {
+      "digest": "sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3",
+      "subject": "https://github.com/BerriAI/project-releaser/.github/workflows/release.yml@refs/heads/main",
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow_sha": "4a1b2bc6d587ccaca0bc4b4217aeae8f66da7811",
+      "rekor_log_index": 4477475054,
+      "rekor_integrated_time": 1797647677
+    }
+  ],
+  "container_started": false,
+  "model_inference": false
+}

@@ -1,6 +1,6 @@
 """Purpose routing, conservative budget reservation and provider usage accounting."""
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 import json
 import math
 import re
@@ -55,7 +55,7 @@ def response_format(response_schema: dict | None) -> dict | None:
                 raise ValueError(error)
             for key, child in value.items():
                 text_bytes += _schema_text_bytes(key)
-                children.append(path + (key,))
+                children.append((*path, key))
                 pending.append((child, children[-1], depth + 1))
             if "$ref" in value:
                 reference = value["$ref"]
@@ -70,7 +70,7 @@ def response_format(response_schema: dict | None) -> dict | None:
             if len(value) > MAX_SCHEMA_NODES:
                 raise ValueError(error)
             for index, child in enumerate(value):
-                children.append(path + (str(index),))
+                children.append((*path, str(index)))
                 pending.append((child, children[-1], depth + 1))
         elif type(value) is str:
             text_bytes += _schema_text_bytes(value)
@@ -365,13 +365,10 @@ class ModelGateway:
                         await asyncio.shield(future)
 
                 def record_stop(_begin=begin_settlement, **kwargs):
-                    try:
+                    # Retain the conservative durable reservation on saturation.
+                    # An expired caller cannot wait for a contended database lock.
+                    with suppress(OffloadBusy):
                         _begin(**kwargs)
-                    except OffloadBusy:
-                        # Retain the conservative durable reservation if all
-                        # finalization capacity is already occupied. An expired
-                        # caller must not wait for a contended database lock.
-                        pass
 
                 try:
                     if clock() >= deadline:

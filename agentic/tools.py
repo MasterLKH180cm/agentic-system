@@ -284,23 +284,29 @@ class Tools:
                    **trace_headers(telemetry.enabled)}
         # One deadline covers connection, headers and the entire streamed body.
         # Cancellation from the worker's enclosing step deadline still wins.
-        async with asyncio.timeout(self.config.rag_timeout_seconds), httpx.AsyncClient(
-            timeout=self.config.rag_timeout_seconds, follow_redirects=False, trust_env=False,
-        ) as client:
-            async with client.stream("POST",
+        async with (
+            asyncio.timeout(self.config.rag_timeout_seconds),
+            httpx.AsyncClient(
+                timeout=self.config.rag_timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client,
+            client.stream(
+                "POST",
                 self.config.rag_url + "/query",
                 headers=headers,
                 json=payload,
-            ) as response:
-                response.raise_for_status()
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise ValueError("Compressed RAG responses are not accepted")
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    if len(body) + len(chunk) > 1_000_000:
-                        raise ValueError("RAG response exceeds size limit")
-                    body.extend(chunk)
-                data = strict_json_loads(body)
+            ) as response,
+        ):
+            response.raise_for_status()
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError("Compressed RAG responses are not accepted")
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > 1_000_000:
+                    raise ValueError("RAG response exceeds size limit")
+                body.extend(chunk)
+            data = strict_json_loads(body)
         if not isinstance(data, dict):
             raise ValueError("Invalid RAG response")
         as_of = args.get("as_of")

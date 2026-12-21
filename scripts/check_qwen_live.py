@@ -332,7 +332,7 @@ def check(args):
         version = subprocess.run([str(args.gateway_python), '-c',
                                   'import importlib.metadata; print(importlib.metadata.version("litellm"))'],
                                  capture_output=True, text=True, timeout=30, check=True)
-        require(version.stdout.strip() == '1.110.2', 'unexpected_litellm_runtime_version')
+        require(version.stdout.strip() == '1.114.2', 'unexpected_litellm_runtime_version')
         report['gateway_version'] = version.stdout.strip()
         bootstrap = load_module('qwen_gateway_bootstrap', ROOT / 'scripts/bootstrap_litellm.py')
         initializer = load_module('qwen_gateway_keys', ROOT / 'deploy/litellm/init_keys.py')

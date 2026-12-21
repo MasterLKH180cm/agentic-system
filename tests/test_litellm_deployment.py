@@ -384,11 +384,11 @@ def test_static_gateway_configuration_pins_runtime_and_disables_hidden_retry_and
     runtime = json.loads((ROOT / "deploy/litellm/runtime.json").read_text())
     services = yaml.safe_load((ROOT / "deploy/litellm/compose.yaml").read_text())["services"]
     proxy = yaml.safe_load((ROOT / "deploy/litellm/proxy.yaml").read_text())
-    assert re.fullmatch(r"ghcr\.io/berriai/litellm:v1\.110\.2@sha256:[a-f0-9]{64}", runtime["image"])
+    assert re.fullmatch(r"ghcr\.io/berriai/litellm:v1\.114\.2@sha256:[a-f0-9]{64}", runtime["image"])
     assert services["litellm"]["image"] == runtime["image"]
-    assert runtime["version"] == "1.110.2"
+    assert runtime["version"] == "1.114.2"
     package = runtime["python_package"]
-    assert re.fullmatch(r"litellm\[[a-z_,]+\]==1\.110\.2", package)
+    assert re.fullmatch(r"litellm\[[a-z_,]+\]==1\.114\.2", package)
     assert "proxy" in package.split("[", 1)[1].split("]", 1)[0].split(",")
     assert len(proxy["model_list"]) == 1 and proxy["model_list"][0]["model_name"] == ALIAS
     assert proxy["model_list"][0]["litellm_params"]["max_retries"] == 0

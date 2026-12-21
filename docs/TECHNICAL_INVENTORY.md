@@ -48,7 +48,7 @@ Agentic System 是工作流的執行服務，RAGs 是獨立的知識服務。前
 | `inkling` | Hosted Tinker 的 OpenAI-compatible preset | `thinkingmachines/Inkling-2-Mini` | 使用 `TINKER_API_KEY`；preset 的 reasoning effort 為 `high` |
 | `routed` | `/capabilities` 的有效 provider 名稱 | 由明確 routes 決定 | 當預設 `offline` 搭配 `AGENT_MODEL_ROUTES_JSON` 時產生；不能直接設為 `AGENT_MODEL_PROVIDER` |
 | Route preset `inkling-local` | 獨立執行的本機 OpenAI-compatible 模型伺服器 | `thinkingmachines/Inkling-2-Mini` | 預設 endpoint `http://127.0.0.1:8080/v1`；部署模型伺服器仍需另外完成 |
-| LiteLLM overlay | 外部 generation proxy；應用保留自己的權限與計費檢查 | `gateway/inkling-2-mini-iq4nl-v1`；另有 `gateway/qwen3-1.7b-q8_0-v1` 配方 | 鎖定 LiteLLM 1.110.2；不是額外 native adapter，也不自動證明所有上游模型可用 |
+| LiteLLM overlay | 外部 generation proxy；應用保留自己的權限與計費檢查 | `gateway/inkling-2-mini-iq4nl-v1`；另有 `gateway/qwen3-1.7b-q8_0-v1` 配方 | 鎖定 LiteLLM 1.114.2；不是額外 native adapter，也不自動證明所有上游模型可用 |
 
 實作來源：[provider 與 route 設定](../agentic/config.py)、
 [傳輸及回應驗證](../agentic/model.py)、[LiteLLM 部署](LITELLM.md)、

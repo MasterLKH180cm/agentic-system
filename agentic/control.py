@@ -31,9 +31,8 @@ class ControlPlane:
             self.settings.features.require("agent_loop")
         definition = REGISTRY_MODELS[kind].model_validate(payload)
         policy = self.server_policy(tenant)
-        if kind in {"agents", "policies"}:
-            if not set(definition.allowed_tools) <= set(policy.allowed_tools):
-                raise PermissionError("Definition grants tools outside server policy")
+        if kind in {"agents", "policies"} and not set(definition.allowed_tools) <= set(policy.allowed_tools):
+            raise PermissionError("Definition grants tools outside server policy")
         if kind == "agents" and definition.memory_namespace not in policy.allowed_namespaces:
             raise PermissionError("Agent memory namespace is not allowed")
         if kind == "policies" and not set(definition.allowed_namespaces) <= set(policy.allowed_namespaces):

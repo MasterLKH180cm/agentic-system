@@ -119,10 +119,13 @@ under its own namespace. CI checks byte equality with the paired revision.
 ## Verification and deployment limits
 
 - `uv audit --locked` checked 71 core packages. The LiteLLM proxy lock
-  includes a patched semver release. Both pip-audit and PyPI report
-  PYSEC-2026-4403 through PYSEC-2026-4406 for its mandatory orjson 3.13.0.
-  Keep this optional proxy out of service until a compatible fix passes the
-  separate gateway security check. Image contents require independent review.
+  includes patched semver and LiteLLM 1.114.2. The original proxy required
+  orjson 3.13.0, affected by PYSEC-2026-4403 through PYSEC-2026-4406.
+  Its replacement uses meteorjson. Repeat pip-audit found no advisories
+  in the isolated proxy lock. The [signed index](litellm-signature-20261221.json)
+  was verified using Cosign 3.1.4. Image contents require a separate review.
+  Track [the maintenance window](https://blog.trailofbits.com/2026/12/10/unpatched-critical-vulnerabilities-in-orjson/)
+  before 2027-05-31.
 - Use `bandit -r agentic scripts tests`, `gitleaks git --redact`,
   `actionlint`, `radon cc agentic -s` and
   `vulture agentic scripts tests --min-confidence 80`. Review generated
@@ -137,3 +140,33 @@ under its own namespace. CI checks byte equality with the paired revision.
 - To roll back, stop submitting these optional workflow fields, drain
   new team and fork runs before downgrading workers, and leave immutable
   snapshots intact. No schema migration is needed.
+
+## Container and static scan boundary
+
+[Trivy image inventory and advisory IDs](container-scan-20261221.json)
+records the Linux amd64 inputs on 2026-12-21. Python 3.12 slim had
+51 high package findings. The PostgreSQL 17 image with pgvector 0.8.7
+had 4 critical and 141 high findings. Critical packages include libxml2,
+libsqlite3, zlib and the Go standard library in gosu. Neither tested
+Trixie alternative cleared the critical findings. A distribution or
+extension upgrade requires a database compatibility and restore test.
+Keep database ports private and review patched images before deployment.
+The gateway image changed from 16 to 4 high package findings. The latter share
+one glibc advisory. The service lock and the operating system packages are
+separate inventories.
+
+Recheck each recorded digest with `trivy image --platform linux/amd64 --scanners vuln IMAGE`.
+Trivy flagged DS-0026 on the shared image. Compose defines the API probe
+at service level. An HTTP probe would be unsuitable for a background worker.
+These checks do not cover a production network, mounted secrets or host policy.
+
+Bandit found no high-severity alerts across the package, scripts and tests.
+Application medium alerts by rule were B608 (13).
+The SQL alerts concern constructed query text. Bind values separately and
+review identifier and clause sources on each change. Review findings before
+release even when the dependency audit is clean.
+
+Radon measured `model_routes` at 32 (previously 75). The evidence collector
+remains a priority for subsequent refactoring.
+The measurements describe individual functions. They do not imply a
+corresponding reduction in total program complexity.

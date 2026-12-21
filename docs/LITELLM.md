@@ -31,10 +31,10 @@ research adapters retain their own tokenizer/model restrictions.
 
 ## Version and isolation
 
-The deployment pins LiteLLM **1.110.2**, including the OCI index digest in
+The deployment pins LiteLLM **1.114.2**, including the OCI index digest in
 [`runtime.json`](../deploy/litellm/runtime.json). It never pulls a floating
 `latest` or `main-stable` tag. The official release-specific image verification
-instructions are at <https://github.com/BerriAI/litellm/releases/tag/v1.110.2>.
+instructions are at <https://github.com/BerriAI/litellm/releases/tag/v1.114.2>.
 The independent Linux/Python test runtime is hash-locked in
 [`requirements.txt`](../deploy/litellm/requirements.txt); the application does
 not import the LiteLLM SDK or inherit its dependencies.
