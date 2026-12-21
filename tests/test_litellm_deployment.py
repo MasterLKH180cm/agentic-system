@@ -521,3 +521,41 @@ def test_unapproved_model_selection_fails_before_files_or_gateway_calls(tmp_path
     with pytest.raises(ValueError):
         initializer.provision(target, 'https://litellm:4000', 'sk-' + 'x' * 50, model_alias=selection)
     assert not target.exists()
+
+
+def test_in_flight_timeout_charges_only_its_own_run(tmp_path):
+    from agentic.config import ModelRoute, Settings
+    from agentic.schemas import Step, WorkflowIn
+    from agentic.store import Store
+
+    harness = load_module("timeout_gateway_fixture", "scripts/check_litellm.py")
+    fixture = harness.Fixture()
+    fixture.key = "synthetic-loopback"
+    with fixture.serve() as origin:
+        route = ModelRoute("test", "openai", harness.UPSTREAM_MODEL, origin, fixture.key)
+        config = Settings(db_path=str(tmp_path / "usage.db"), keys={"test": "fixture"},
+                          rag_url="http://127.0.0.1:1", rag_keys={"fixture": "test"}, provider="routed",
+                          openai_key="", openai_base_url="https://unused.invalid", openai_model="unused",
+                          anthropic_key="", anthropic_model="unused", max_parallel=1, routes=(route,),
+                          max_model_output_tokens=128, max_model_tokens=12000)
+        store = Store(config.db_path)
+        run_id = store.submit("fixture", WorkflowIn(goal="Deadline", steps=[
+            Step(id="calculate", tool="math.calculate", args={"expression": "2+3"})
+        ]))["id"]
+        usage = harness.check_in_flight_timeout(fixture, store, config, run_id)
+    assert fixture.counts == {"accounting_timeout": 1}
+    assert usage["calls"][0]["status"] == "uncertain_timeout"
+    assert usage["charged_tokens"] > config.max_model_output_tokens
+
+
+def test_timeout_charge_rejects_missing_duplicate_wrong_or_unsettled_rows():
+    harness = load_module("timeout_ledger_fixture", "scripts/check_litellm.py")
+    charge = {"charged_tokens": 51, "status": "uncertain_timeout"}
+    for calls in ([], [charge, charge], [{**charge, "status": "reserved"}],
+                  [{**charge, "status": "uncertain_cancelled"}], [{**charge, "charged_tokens": 1}]):
+        with pytest.raises(harness.AcceptanceFailure):
+            harness.require_timeout_charge(lambda calls=calls: {"charged_tokens": 51, "calls": calls},
+                                           51, wait_seconds=0)
+    settled = {"charged_tokens": 51, "calls": [charge]}
+    rows = iter([{"charged_tokens": 51, "calls": [{**charge, "status": "reserved"}]}, settled])
+    assert harness.require_timeout_charge(lambda: next(rows), 51) == settled

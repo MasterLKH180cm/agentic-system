@@ -93,3 +93,13 @@ Configuration, logs, test reports and diagnostics must not expose secrets.
 - https://docs.litellm.ai/docs/proxy/virtual_keys
 - https://docs.litellm.ai/docs/proxy/cost_tracking
 - https://docs.litellm.ai/docs/reasoning_content
+
+## Distinguishing the client deadline from an in-flight timeout
+
+Both clients must still stop a slow call on the 100 ms budget, including
+connection setup. A client can exhaust that budget before sending anything.
+Use a separate fresh run for the billing assertion. Hold the synthetic
+upstream response until the Agent times out, prove that it received exactly
+one attempt and verify the full estimated charge on that run's only call.
+Allow bounded time for the offloaded settlement after the caller returns.
+A missing, duplicate, undercharged or unsettled record fails acceptance.
