@@ -337,7 +337,7 @@ class ModelGateway:
                         "verify": await run_sync(model_ssl_context, route.ca_file),
                     }
                     transports[transport_key] = await clients.enter_async_context(httpx.AsyncClient(
-                        timeout=None, follow_redirects=False, trust_env=False, **options,
+                        timeout=self.config.model_timeout_seconds, follow_redirects=False, trust_env=False, **options,
                     ))
                 client = transports[transport_key]
                 if clock() >= deadline:
@@ -352,7 +352,7 @@ class ModelGateway:
                 def begin_settlement(_reservation=reservation, **kwargs):
                     nonlocal settlement_started
                     if settlement_started:
-                        return
+                        return None
                     # Cancellation may leave this operation running. Do not
                     # race it with a second, less precise settlement.
                     future = submit_sync(self.store.settle_usage, _reservation, **kwargs)

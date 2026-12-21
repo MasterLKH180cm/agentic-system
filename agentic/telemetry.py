@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 
 from agentic.features import Features
+from agentic.quality_contracts import parse_parent, span_kind
 
 SAFE_ATTRIBUTES = {"run.id", "step.id", "tool.name", "model.route", "model.provider",
                    "http.method", "http.route", "http.status_code", "outcome", "token.count"}
@@ -72,7 +73,7 @@ class Telemetry:
         from opentelemetry.trace import Status, StatusCode
         attrs = {k: v for k, v in (attributes or {}).items()
                  if k in SAFE_ATTRIBUTES and isinstance(v, (str, int, float, bool))}
-        attrs["openinference.span.kind"] = {"model.request": "LLM", "workflow.step": "TOOL"}.get(name, "CHAIN")
+        attrs["openinference.span.kind"] = span_kind(name)
         started = time.monotonic()
         with self.tracer.start_as_current_span(name, attributes=attrs, context=context,
                                               record_exception=False, set_status_on_exception=False) as active:
@@ -120,7 +121,7 @@ def parent_context(value):
     from opentelemetry.context import Context
     from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
     empty = Context()
-    if not isinstance(value, str) or len(value) != 55 or not value.startswith("00-"):
+    if parse_parent(value) is None:
         return empty
     return TraceContextTextMapPropagator().extract({"traceparent": value}, context=empty)
 

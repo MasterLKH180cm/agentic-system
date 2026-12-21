@@ -9,7 +9,7 @@ a tool or change an active workflow.
 
 ## Follow one workflow from submission through retrieval
 
-Use the [companion RAGs receiver](https://github.com/MasterLKH180cm/RAGs/blob/6a6e68b323e4afef331318bb06eb9f63d7c15eaf/docs/AI_QUALITY.md) with the trust option enabled only behind
+Use the [companion RAGs receiver](https://github.com/MasterLKH180cm/RAGs/blob/557d7813b64e6cb9803807498d498a561dd752cc/docs/AI_QUALITY.md) with the trust option enabled only behind
 controlled ingress. Install the Agentic telemetry extra in both API and
 worker environments. For Compose, include telemetry in the existing
 `AGENT_EXTRAS` build list and rebuild both images.
@@ -77,13 +77,10 @@ python tests/e2e_trace.py
 python tests/e2e_v02.py
 ```
 
-CI keeps the existing RAGs revision `ceb6284` for historical workflows.
-That revision confirms the exact requested snapshot and the validity window
-of each citation. The trace receiver is based on a different release line
-and does not yet include that contract. Keep historical traffic on the
-compatible version until the two changes are combined. Run
-`python tests/e2e_trace.py --rag-root external/trace-receiver` to select that
-receiver without changing the installed historical fixture.
+The same RAGs checkout supports both historical queries and authenticated
+trace propagation. CI checks the portable contract byte for byte, then
+exercises both paths. See [Quality release](QUALITY_RELEASE.md) for the
+local Qwen experiments and LangGraph adapter.
 
 The trace test starts disposable HTTP APIs, a worker, proxy and OTLP receiver.
 It checks exact parent IDs, duplicate handling, both wire formats and

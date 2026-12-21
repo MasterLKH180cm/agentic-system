@@ -144,6 +144,72 @@ class ModelRoute:
             raise ValueError("Invalid OpenAI-compatible output_token_parameter")
 
 
+def _expand_preset(entry: dict):
+    if not isinstance(entry, dict) or set(entry) - {
+        "name", "provider", "model", "base_url", "api_key_env", "purposes",
+        "input_cost_per_million", "output_cost_per_million", "preset", "reasoning_effort",
+        "auth_mode", "output_token_parameter", "ca_file", "supports_json_schema",
+    }:
+        raise ValueError("Invalid model route fields")
+    preset = entry.get("preset")
+    solospec = preset == "solospec-qwen38"
+    local_qwen = preset == "qwen3-local"
+    if solospec or local_qwen:
+        entry = {
+            "model": "qwen/Qwen3-1.7B" if local_qwen else "qwen38-nvfp4-solospec-v1",
+            "base_url": "http://127.0.0.1:18080/v1" if local_qwen else "http://127.0.0.1:30000/v1",
+            "supports_json_schema": local_qwen,
+            "purposes": ["synthesis"],
+            "output_token_parameter": "max_tokens",
+            **entry,
+        }
+        if (entry["purposes"] != ["synthesis"] or entry["supports_json_schema"] is not local_qwen
+                or entry.get("reasoning_effort") is not None or entry["output_token_parameter"] != "max_tokens"
+                or not entry["model"] or not entry["base_url"]):
+            raise ValueError("Invalid synthesis preset capabilities or token settings")
+        if isinstance(entry["base_url"], str) and not entry["base_url"].startswith("https://"):
+            # Plain HTTP is only suitable for a same-host server, even with a key.
+            validate_model_endpoint(entry["base_url"], unauthenticated=True)
+        if entry.get("auth_mode", "required") == "required" and not entry.get("api_key_env"):
+            raise ValueError("Authenticated synthesis presets require an explicit api_key_env")
+    elif preset is not None and preset not in ("inkling", "inkling-local"):
+        raise ValueError("Unknown model route preset")
+    return entry, preset, solospec, local_qwen
+
+
+def _route_endpoint(entry: dict, preset, provider: str):
+    kind = entry.get("provider", "openai" if preset is not None else provider)
+    if preset is not None and kind != "openai":
+        raise ValueError("Model preset requires an OpenAI-compatible route")
+    if not isinstance(kind, str) or kind not in {"openai", "anthropic"}:
+        raise ValueError("Route provider must be openai or anthropic")
+    model = entry.get("model") or (INKLING_MODEL if preset is not None else os.getenv(
+        "OPENAI_CHAT_MODEL" if kind == "openai" else "ANTHROPIC_CHAT_MODEL",
+        "gpt-4.1-mini" if kind == "openai" else "claude-sonnet-4-5",
+    ))
+    if not isinstance(model, str) or not model.strip() or len(model) > 200:
+        raise ValueError("Invalid route model")
+    base = entry.get("base_url") or (INKLING_BASE_URL if preset == "inkling" else
+                                   INKLING_LOCAL_BASE_URL if preset == "inkling-local" else (
+        os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        if kind == "openai" else os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
+    ))
+    return kind, model, base
+
+
+def _route_auth(entry: dict, preset):
+    auth_mode = entry.get("auth_mode", "required")
+    key_env = entry.get("api_key_env", "TINKER_API_KEY" if preset == "inkling" else None)
+    if key_env is not None and (not isinstance(key_env, str)
+                                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,199}", key_env)):
+        raise ValueError("Invalid route credential environment name")
+    if auth_mode == "none" and "api_key_env" in entry:
+        raise ValueError("Unauthenticated model routes cannot configure api_key_env")
+    if preset == "inkling-local" and auth_mode == "required" and not key_env:
+        raise ValueError("Authenticated local Inkling requires an explicit api_key_env")
+    return auth_mode, key_env
+
+
 def model_routes(
     provider: str, openai_key: str | None = None, anthropic_key: str | None = None, *,
     require_credentials: bool = True, credential_loader: Callable[[str], str] | None = None,
@@ -162,60 +228,9 @@ def model_routes(
         ]
     result = []
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) - {
-            "name", "provider", "model", "base_url", "api_key_env", "purposes",
-            "input_cost_per_million", "output_cost_per_million", "preset", "reasoning_effort",
-            "auth_mode", "output_token_parameter", "ca_file", "supports_json_schema",
-        }:
-            raise ValueError("Invalid model route fields")
-        preset = entry.get("preset")
-        solospec = preset == "solospec-qwen38"
-        local_qwen = preset == "qwen3-local"
-        if solospec or local_qwen:
-            entry = {
-                "model": "qwen/Qwen3-1.7B" if local_qwen else "qwen38-nvfp4-solospec-v1",
-                "base_url": "http://127.0.0.1:18080/v1" if local_qwen else "http://127.0.0.1:30000/v1",
-                "supports_json_schema": local_qwen,
-                "purposes": ["synthesis"],
-                "output_token_parameter": "max_tokens",
-                **entry,
-            }
-            if (entry["purposes"] != ["synthesis"] or entry["supports_json_schema"] is not local_qwen
-                    or entry.get("reasoning_effort") is not None or entry["output_token_parameter"] != "max_tokens"
-                    or not entry["model"] or not entry["base_url"]):
-                raise ValueError("Invalid synthesis preset capabilities or token settings")
-            if isinstance(entry["base_url"], str) and not entry["base_url"].startswith("https://"):
-                # Plain HTTP is only suitable for a same-host server, even with a key.
-                validate_model_endpoint(entry["base_url"], unauthenticated=True)
-            if entry.get("auth_mode", "required") == "required" and not entry.get("api_key_env"):
-                raise ValueError("Authenticated synthesis presets require an explicit api_key_env")
-        elif preset is not None and preset not in ("inkling", "inkling-local"):
-            raise ValueError("Unknown model route preset")
-        kind = entry.get("provider", "openai" if preset is not None else provider)
-        if preset is not None and kind != "openai":
-            raise ValueError("Model preset requires an OpenAI-compatible route")
-        if not isinstance(kind, str) or kind not in {"openai", "anthropic"}:
-            raise ValueError("Route provider must be openai or anthropic")
-        model = entry.get("model") or (INKLING_MODEL if preset is not None else os.getenv(
-            "OPENAI_CHAT_MODEL" if kind == "openai" else "ANTHROPIC_CHAT_MODEL",
-            "gpt-4.1-mini" if kind == "openai" else "claude-sonnet-4-5",
-        ))
-        if not isinstance(model, str) or not model.strip() or len(model) > 200:
-            raise ValueError("Invalid route model")
-        base = entry.get("base_url") or (INKLING_BASE_URL if preset == "inkling" else
-                                       INKLING_LOCAL_BASE_URL if preset == "inkling-local" else (
-            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-            if kind == "openai" else os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
-        ))
-        auth_mode = entry.get("auth_mode", "required")
-        key_env = entry.get("api_key_env", "TINKER_API_KEY" if preset == "inkling" else None)
-        if key_env is not None and (not isinstance(key_env, str)
-                                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,199}", key_env)):
-            raise ValueError("Invalid route credential environment name")
-        if auth_mode == "none" and "api_key_env" in entry:
-            raise ValueError("Unauthenticated model routes cannot configure api_key_env")
-        if preset == "inkling-local" and auth_mode == "required" and not key_env:
-            raise ValueError("Authenticated local Inkling requires an explicit api_key_env")
+        entry, preset, solospec, local_qwen = _expand_preset(entry)
+        kind, model, base = _route_endpoint(entry, preset, provider)
+        auth_mode, key_env = _route_auth(entry, preset)
         prices = [entry.get("input_cost_per_million"), entry.get("output_cost_per_million")]
         if any(p is not None and (type(p) not in (float, int) or not 0 <= p <= 1_000_000 or not math.isfinite(p))
                for p in prices):

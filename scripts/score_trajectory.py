@@ -17,6 +17,9 @@ def project(state: dict, events: list[dict]) -> list[str]:
     steps = {s["id"]: s for s in state["steps"]}
     if not steps or len(steps) != len(state["steps"]):
         raise ValueError("Missing or duplicate steps")
+    reused = set(state.get("specification", {}).get("fork", {}).get("reused", []))
+    if not reused <= steps.keys():
+        raise ValueError("Invalid checkpoint references")
     last = 0
     approved, completed, trajectory = set(), set(), []
     attempts = dict.fromkeys(steps, 0)
@@ -26,11 +29,18 @@ def project(state: dict, events: list[dict]) -> list[str]:
             raise ValueError("Foreign or unordered events")
         last = event["id"]
         kind, key = event["type"], event["step_id"]
-        if kind not in {"approved", "started", "completed"}:
+        if kind not in {"approved", "started", "completed", "reused"}:
             continue
         if key not in steps or key in completed:
             raise ValueError("Unknown or finished step")
         step = steps[key]
+        if kind == "reused":
+            if key not in reused or step["approval_required"] or attempts[key] or not reused.issuperset(step["depends_on"]):
+                raise ValueError("Invalid checkpoint reuse")
+            completed.add(key)
+            continue
+        if key in reused:
+            raise ValueError("Unexpected dispatch for a checkpoint")
         if kind == "approved":
             approved.add(key)
             trajectory.append("approve." + step["tool"])

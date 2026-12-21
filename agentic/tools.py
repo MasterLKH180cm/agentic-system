@@ -191,7 +191,7 @@ class Tools:
         specification = job.get("specification", {})
         snapshot = specification.get("feature_flags")
         self.config.features.require(specification.get("runtime_mode", "dag"), snapshot)
-        if specification.get("definitions"):
+        if specification.get("definitions") or specification.get("team"):
             self.config.features.require("registry", snapshot)
         self.config.features.require_tool(job["tool"], snapshot=snapshot, online=self.config.provider != "offline",
                                           approval_required=bool(job.get("approval_required")))
@@ -285,7 +285,7 @@ class Tools:
         # One deadline covers connection, headers and the entire streamed body.
         # Cancellation from the worker's enclosing step deadline still wins.
         async with asyncio.timeout(self.config.rag_timeout_seconds), httpx.AsyncClient(
-            timeout=None, follow_redirects=False, trust_env=False,
+            timeout=self.config.rag_timeout_seconds, follow_redirects=False, trust_env=False,
         ) as client:
             async with client.stream("POST",
                 self.config.rag_url + "/query",
@@ -439,7 +439,8 @@ class Tools:
 
     async def _agent(self, job, args, inputs) -> dict:
         from agentic.runtime import AgentRuntime
-        return await AgentRuntime(self.store, self).run(job)
+        from agentic.composition import member_job
+        return await AgentRuntime(self.store, self).run(member_job(job))
 
     async def _plan(self, job, args, inputs) -> dict:
         from agentic.planner import plan

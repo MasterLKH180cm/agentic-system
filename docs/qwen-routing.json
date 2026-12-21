@@ -1,0 +1,12 @@
+{
+  "baseline_holdout": 0.6666666666666666,
+  "candidate_holdout": 0.6666666666666666,
+  "holdout_size": 6,
+  "instructions": "Choose rag.search, math.calculate or abstain for this request.",
+  "promoted": false,
+  "model": "Qwen3-1.7B-Q8_0",
+  "metric_budget": 12,
+  "synthetic": true,
+  "elapsed_seconds": 96.04,
+  "calls": 29
+}

@@ -22,3 +22,118 @@
    preserve public imports, and run regression, process and CI checks.
 
 Acceptance evidence and limitations are recorded alongside the release.
+
+## Reproduce the local model experiment
+
+Use a dedicated Python 3.12 environment and a loopback llama.cpp b12631
+server. Verify Qwen/Qwen3-1.7B-GGUF revision
+`90862c4b9d2787eaed51d12237eafdfe7c5f6077`, file `Qwen3-1.7B-Q8_0.gguf`,
+SHA-256 `061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a`.
+Use synthetic examples only. Keep hosted tracing disabled.
+
+```sh
+llama-server --model Qwen3-1.7B-Q8_0.gguf --alias qwen/Qwen3-1.7B \
+  --host 127.0.0.1 --port 18081 --ctx-size 8192 --parallel 1 --threads 4 \
+  --n-gpu-layers 0 --no-webui --reasoning off --jinja --temp 0 --seed 42
+```
+
+In a second shell use `uv run --script scripts/qwen_routing.py`. The [measured
+GEPA run](qwen-routing.json) used DSPy 3.5.1, GEPA 0.1.4 and a metric budget
+of 12. It recorded 29 model calls. Both programs got 4 of 6 holdout routes
+right. The retained instructions did not change. Keep training, validation
+and holdout examples separate. Do not use these six cases to claim general
+performance or select future prompts.
+
+## Workflow API
+
+Use the existing tenant-bound credential for each request. The examples
+show JSON bodies. Registration needs `registry:write`. Submissions require
+`workflow:write`. A fork also requires read access to the source.
+
+1. POST `/registry/prompts` with
+   `{"name":"planner","version":1,"instructions":"Use evidence for factual answers."}`.
+   Register changes under a new version. POST `/workflows` with
+   `{"goal":"Find the warranty terms","runtime_mode":"agent_loop","prompt_id":"planner","prompt_version":1}`.
+   Omitting the version selects the latest at submission. To roll back,
+   pin the old version on new requests or republish its content as a new
+   version. Existing runs retain their snapshot. The offline planner stays
+   deterministic. A registered agent keeps its own instructions.
+2. POST `/workflows/{run_id}/forks` with
+   `{"from_step":"second","args":{"expression":"1+2"},"idempotency_key":"replay-1"}`.
+   A completed read-only DAG is required. Optional args replace those of
+   the selected node. The new run replays that step and all downstream steps.
+   Other completed results are copied with zero attempts and a `reused`
+   event. Inspect `specification.fork` for lineage. Copied evidence remains
+   historical. Fork at retrieval to refresh it. Model calls incur fresh usage.
+   Approvals, memory, MCP, artifacts, nested agents and policy drift in
+   evidence admission are excluded. Never reuse a key for a different edit.
+3. Register an agent with POST `/registry/agents` and
+   `{"name":"calc","version":1,"allowed_tools":["math.calculate"],"evaluator":"arithmetic"}`.
+   Submit the following to `/workflows`.
+
+```json
+{
+  "goal": "Check both totals",
+  "team": [
+    {"agent_id":"calc","agent_version":1,"goal":"Calculate 2+4"},
+    {"agent_id":"calc","agent_version":1,"goal":"Compute 3*7"}
+  ]
+}
+```
+
+One to six pinned members run as independent, checkpointed `agent.run`
+steps. A `data.merge` step joins their outputs. Each member uses the
+intersection of its read-only capabilities and the workflow policy.
+The join counts against the DAG step cap. Member plans have their own step
+and round limits. Token and cost reservations use the same parent run.
+No member can spawn another team. The existing queue controls concurrency.
+
+## Optional LangGraph integration
+
+Install `langgraph==1.3.5` only in the calling application. Pass
+`build_graph(submit, read, checkpointer=...)` from `agentic.langgraph_adapter`
+an authenticated submit callback accepting an idempotency key and returning
+a run UUID, and a read callback that returns the authorized workflow.
+Bind the goal, tenant and credentials outside the graph. Use a private
+checkpointer namespace and a unique opaque thread ID per principal and run.
+Keep tracing disabled unless explicitly approved. Use a durable checkpointer
+for restarts. The test uses in-memory checkpoints.
+
+```python
+from langgraph.types import Command
+
+config = {"configurable": {"thread_id": thread_id}}
+state = graph.invoke({"idempotency_key": request_key}, config)
+# After a worker update or an independently authorized approval
+if state.get("__interrupt__"):
+    state = graph.invoke(Command(resume=True), config)
+```
+
+Resume only checks workflow status. The API retains authority over approval
+and cancellation. Run `python tests/e2e_langgraph.py` with both applications
+installed to verify the approval boundary and single submission.
+Build the shared, dependency-free wheel using
+`uv build --wheel agentic/quality_contracts`. RAGs vendors the same module
+under its own namespace. CI checks byte equality with the paired revision.
+
+## Verification and deployment limits
+
+- `uv audit --locked` checked 71 core packages. The LiteLLM proxy lock
+  includes a patched semver release. Both pip-audit and PyPI report
+  PYSEC-2026-4403 through PYSEC-2026-4406 for its mandatory orjson 3.13.0.
+  Keep this optional proxy out of service until a compatible fix passes the
+  separate gateway security check. Image contents require independent review.
+- Use `bandit -r agentic scripts tests`, `gitleaks git --redact`,
+  `actionlint`, `radon cc agentic -s` and
+  `vulture agentic scripts tests --min-confidence 80`. Review generated
+  SQL fragments separately from bound data. Keep the total request deadline
+  alongside the per-operation transport timeout. Gitleaks checkout matches
+  were report hashes. Callback parameters flagged by Vulture are required
+  by the optimizer interface.
+- The storage facade retains leases, dispatch and lifecycle transitions.
+  Registry, memory and MCP operations live in `store_registry`. Billing
+  reservations and artifact references live in `store_usage`. The exception
+  classes retain their public imports.
+- To roll back, stop submitting these optional workflow fields, drain
+  new team and fork runs before downgrading workers, and leave immutable
+  snapshots intact. No schema migration is needed.

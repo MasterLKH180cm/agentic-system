@@ -51,3 +51,21 @@ def test_routing_holdout_cannot_leak_into_training():
         validate(examples)
     examples["holdout"] = [("approve", "abstain")]
     validate(examples)
+
+
+@pytest.mark.parametrize("tool", ["artifact.publish", "memory.search", "mcp.call", "agent.run", "workflow.plan"])
+def test_fork_rejects_effects_and_stateful_steps(tool):
+    from agentic.composition import ForkRequest, prepare_fork
+
+    state, _ = fixture()
+    state["specification"] = {"runtime_mode": "dag"}
+    state["steps"][0].update(tool=tool, approval_required=False, status="completed")
+    with pytest.raises(ValueError, match="read-only"):
+        prepare_fork(state, ForkRequest(from_step="write", idempotency_key="fork"))
+
+
+def test_trajectory_rejects_an_undeclared_reused_step():
+    state, events = fixture()
+    events[1]["type"] = "reused"
+    with pytest.raises(ValueError, match="checkpoint"):
+        project(state, events)

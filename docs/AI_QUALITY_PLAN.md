@@ -33,7 +33,5 @@ and documentation checks. Record which paths require external resources.
 Release the receiver before enabling the sender. Disable new integrations to
 roll back without deleting workflow data.
 
-Future work, in order: reviewed prompt registry, checkpoint forks with
-side-effect isolation, bounded dynamic subgraphs, optional LangGraph adapter,
-then extract shared contracts once both releases have stabilized. Require a
-measured benefit before introducing another scheduler or a shared runtime.
+The [quality release](QUALITY_RELEASE.md) documents the implementation,
+model results, security checks and the remaining promotion gates.
