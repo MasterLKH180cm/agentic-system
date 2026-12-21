@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError, validate_call
 
-from agentic import business_operations as ops
+from agentic.business import operations as ops
 
 
 pytestmark = pytest.mark.unit

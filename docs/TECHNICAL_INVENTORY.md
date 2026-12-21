@@ -128,9 +128,9 @@ schema、調整範例並提交工作流。核准者可從工作流狀態取得�
 
 | 範圍 | 數量與使用契約 |
 | --- | --- |
-| 日常辦公、文書、行政、人資、軟體、法務、客服 | 10 個無狀態工具，依來件中的時間、文字、條款與測試證據產生可檢查的結果；[實作](../agentic/business_office.py) |
-| 會計、採購、倉儲、物流、ERP、銷售 | 9 個無狀態工具，涵蓋發票、借貸平衡、帳齡、採購三方核對、報價、補貨、分配、BOM、業務預測；[實作](../agentic/business_operations.py) |
-| 倉儲／ERP 營運帳本 | 選用的 5 個 SQLite 工具中，2 個可查詢、3 個寫入須獨立核准；租戶由操作員綁定，同一工作流步驟的重試以 operation ID 去重；[實作](../agentic/business_journal.py) |
+| 日常辦公、文書、行政、人資、軟體、法務、客服 | 10 個無狀態工具，依來件中的時間、文字、條款與測試證據產生可檢查的結果；[實作](../agentic/business/office.py) |
+| 會計、採購、倉儲、物流、ERP、銷售 | 9 個無狀態工具，涵蓋發票、借貸平衡、帳齡、採購三方核對、報價、補貨、分配、BOM、業務預測；[實作](../agentic/business/operations.py) |
+| 倉儲／ERP 營運帳本 | 選用的 5 個 SQLite 工具中，2 個可查詢、3 個寫入須獨立核准；租戶由操作員綁定，同一工作流步驟的重試以 operation ID 去重；[實作](../agentic/business/journal.py) |
 | 公司知識庫 | 使用 RAGs 既有 `search_knowledge`、`list_knowledge_documents`，每個租戶的專用 `mcp_reader` 憑證限定存取來源；[註冊說明](MCP_MANAGEMENT.md#the-companion-rags-stdio-server) |
 
 ### 外部 MCP 連線管理
@@ -254,7 +254,7 @@ embedding、長文知識 ingestion 或來源事實驗證；這些能力不能由
 | Durable events／usage | 可由 REST、UI、SSE、MCP 檢視執行結果；不等於完整外部服務帳單或不可竄改稽核 |
 
 來源：[interfaces.py](../agentic/interfaces.py)、[api.py](../agentic/api.py)、
-[UI](../agentic/static/index.html)、[telemetry.py](../agentic/telemetry.py)。
+[UI](../frontend/index.html)、[telemetry.py](../agentic/telemetry.py)。
 
 共有 **19 個 feature permissions**：`dag`、`agent_loop`、`ui`、`api_docs`、`sse`、
 `webhooks`、`mcp`、`mcp_client`、`registry`、`memory`、`artifacts`、`approvals`、`rag_search`、

@@ -40,7 +40,7 @@ required. A defined CI job is not a recorded passing CI run.
 | CI external-service platform suite | **7 passed, no skips** | Actual PostgreSQL 16.16, Redis 7.4.12, and MinIO, plus the four common platform checks |
 | CI HTTP/MCP harness with PostgreSQL 16.16 | **Passed** | Actual APIs, independent worker, durable PostgreSQL state, and both stdio MCP bridges |
 | Ruff and whitespace checks | **Passed** | `ruff check agentic tests --select E4,E7,E9,F`; `git diff --check` |
-| UI packaging and JavaScript syntax | **Passed** | Built wheel contains `agentic/static/index.html`; extracted JavaScript passes `node --check` |
+| UI packaging and JavaScript syntax | **Passed** | Built wheel contains `frontend/index.html`; extracted JavaScript passes `node --check` |
 | README Mermaid syntax | **3 diagrams passed** | Mermaid 11.17.2 `parse` API with jsdom 26.1.0; an invalid control was rejected. Syntax validation only, without browser rendering. |
 | Redis shared limit/expiry | **Passed against actual Redis 7.4.12 in CI** | Two clients share a bucket; exhaustion and positive bounded TTL are asserted |
 | S3-compatible artifact isolation/integrity | **Passed against actual MinIO in CI** | Real bucket/object operations, cross-tenant denial, deliberate corruption rejection, and cleanup |

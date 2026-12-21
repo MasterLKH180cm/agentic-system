@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agentic System</title>
+<style>{{styles}}</style>
+</head><body>
+<h1>Agentic System</h1><p class="muted">Submit a bounded workflow, follow its execution, and inspect its evidence.</p>
+<section>
+<h2>Connection</h2>
+<label for="token">API credential</label>
+<input id="token" type="password" autocomplete="off" placeholder="Requester or approver token"><p class="muted">The credential stays in this page's memory and is sent in an Authorization header.</p>
+</section>
+<section>
+<h2>New workflow</h2>
+<label for="goal">Goal</label>
+<textarea id="goal" placeholder="What is the session timeout?"></textarea>
+<label for="mode">Execution</label>
+<select id="mode">
+<option value="dag">Validated workflow</option>
+<option value="agent_loop">Plan, evaluate, and refine</option>
+<option value="mcp">Call an authorized MCP tool</option></select>
+<div id="tool-panel" hidden>
+<button id="tool-load" class="secondary">Load my tools</button>
+<label for="tool-choice">Connection / tool</label>
+<select id="tool-choice">
+<option value="">Choose a tool</option></select>
+<p class="muted" id="tool-help" role="status"></p>
+<details><summary>Argument schema</summary><pre id="tool-schema"></pre></details>
+<label for="tool-args">Arguments (JSON)</label>
+<textarea id="tool-args" maxlength="16384" spellcheck="false">{}</textarea></div>
+<div>
+<button id="submit">Submit workflow</button></div>
+</section>
+<section>
+<h2>Inspect a workflow</h2>
+<label for="run">Workflow ID</label>
+<input id="run">
+<div class="row">
+<button id="refresh">Refresh status</button>
+<button id="stream">Follow events</button>
+<button id="stop">Stop following</button>
+<button id="cancel">Cancel workflow</button></div><p id="queue-stage" role="status"></p><p id="queue-wait" class="muted"></p><p id="connection-status" class="muted" role="status"></p>
+<label for="step">Approval step ID</label>
+<input id="step" list="pending-steps" aria-describedby="approval-help"><datalist id="pending-steps"></datalist><p id="approval-help" class="muted" aria-live="polite">Refresh status to see the steps awaiting approval.</p>
+<button id="approve">Approve step</button>
+<button id="reject">Reject step</button><p class="muted">Approval requires a separate approver credential. Inspect the output before approving.</p>
+</section>
+<section id="mcp-management" aria-labelledby="mcp-heading">
+<h2 id="mcp-heading">MCP connections &amp; permissions</h2>
+<p class="muted mcp-help">Connect to operator-approved MCP services, discover their tools, and grant access to specific identities. Connection management and tool execution use separate permissions.</p>
+<button id="mcp-load" class="secondary">Load MCP connections</button><p id="mcp-identity" class="muted mcp-help">Enter a credential above, then load your tenant's connections.</p>
+<p id="mcp-notice" class="mcp-notice" role="status" aria-live="polite"></p>
+<div id="mcp-content" hidden>
+<label for="mcp-selection">Saved connection</label>
+<select id="mcp-selection">
+<option value="">Select a connection</option></select>
+<div class="row">
+<button id="mcp-new" class="secondary" disabled>New connection</button>
+<button id="mcp-reload" class="secondary">Refresh list</button></div>
+<div id="mcp-editor" hidden>
+<p id="mcp-revision"></p>
+<fieldset id="mcp-definition" disabled><legend>Connection settings</legend>
+<div class="mcp-grid">
+<div>
+<label for="mcp-id">Connection ID</label>
+<input id="mcp-id" maxlength="64" placeholder="company-knowledge" autocomplete="off"></div>
+<div>
+<label for="mcp-label">Display name</label>
+<input id="mcp-label" maxlength="120" placeholder="Company knowledge" autocomplete="off"></div></div>
+<label for="mcp-target">Approved service</label>
+<select id="mcp-target">
+<option value="">Select an approved service</option></select>
+<p id="mcp-target-description" class="muted mcp-help">The operator provides endpoints, launch commands and credential references. These values cannot be changed here.</p>
+<label class="check">
+<input id="mcp-enabled" type="checkbox">Enable this connection for authorized workflows</label>
+<label for="mcp-subjects">Allowed identities for this connection</label>
+<textarea id="mcp-subjects" rows="2" placeholder="One subject per line, or * for this tenant"></textarea>
+<p class="muted mcp-help">Use exact subject values from MCP capabilities, separated by commas or newlines. An empty list denies everyone. <code>*</code> permits identities with <code>mcp:use</code> in this tenant. Each tool has its own additional identity restriction.</p>
+<h3>Tool permissions</h3><p class="muted mcp-help">The operator's read-only and idempotency policies are fixed. Effects always require independent approval; tools without an idempotent contract cannot be enabled.</p>
+<div id="mcp-tools"><p class="muted">Save the connection, then test it and discover its tools.</p></div>
+<button id="mcp-save" disabled>Save connection &amp; permissions</button>
+<button id="mcp-reset" class="secondary">Discard form changes</button>
+</fieldset>
+<fieldset id="mcp-actions" disabled><legend>Connection actions</legend>
+<p class="muted mcp-help">Discovery checks the saved service and updates tool schemas without invoking any tool. It removes all existing tool grants so you can review the new catalog before granting access again.</p>
+<label class="check">
+<input id="mcp-discovery-confirm" type="checkbox">I understand that discovery removes the saved tool grants.</label>
+<div class="row">
+<button id="mcp-discover" disabled>Test connection &amp; discover tools</button>
+<button id="mcp-disable" class="secondary" disabled>Disable connection</button></div>
+<label for="mcp-delete-confirm">Type the connection ID to delete it</label>
+<input id="mcp-delete-confirm" autocomplete="off" placeholder="Connection ID">
+<p class="muted mcp-help">Deletion revokes future calls and keeps an audit record. A deleted connection ID cannot be reused.</p>
+<button id="mcp-delete" class="danger" disabled>Delete connection</button>
+</fieldset></div>
+<details id="mcp-config"><summary>Import, export &amp; change history</summary>
+<p class="muted mcp-help">Exports contain connection definitions and revision numbers, with no endpoint credentials. Imports apply atomically and require matching revisions. Connections omitted from an import stay unchanged. To create a connection in another environment, set its expected revision to 0 and tools to an empty object, then discover and review the tools before granting access.</p>
+<label for="mcp-import-json">Connection definitions (JSON)</label>
+<textarea id="mcp-import-json" rows="8" maxlength="128000" spellcheck="false" placeholder='{"connections": []}'></textarea>
+<div class="row">
+<button id="mcp-import" disabled>Import definitions</button>
+<button id="mcp-export" class="secondary">Export definitions</button>
+<button id="mcp-history" class="secondary" disabled>Load / reload change history</button>
+<button id="mcp-history-next" class="secondary" disabled>Load next 100 events</button></div>
+<p id="mcp-history-status" class="muted mcp-help" role="status" aria-live="polite">History not loaded.</p><pre id="mcp-audit"></pre></details>
+<h3>When changes take effect</h3><p id="mcp-reload-policy" class="muted mcp-help">Saved connections, tool permissions and discovery revisions are read by the API and worker without restarting. A changed revision invalidates queued or subsequent calls using the old revision. An already-dispatched remote effect cannot be undone; revoked or changed results are rejected. Operator targets, credentials, roles and feature flags require an API and worker restart. Changes to upstream identity or service contract also require a new target config version.</p>
+</div>
+</section>
+<p id="notice" role="status"></p>
+<section>
+<h2>Result</h2><pre id="result">No workflow loaded.</pre>
+</section>
+<section>
+<h2>Events</h2><pre id="events"></pre>
+</section><p><a href="/docs">API reference</a></p>
+<script>{{scripts}}</script>
+</body>
+</html>

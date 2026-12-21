@@ -173,7 +173,15 @@ def test_dashboard_does_not_expose_disabled_controls(factory):
     modes = {attrs["value"]: attrs for tag, attrs in elements.items if tag == "option"}
     assert "disabled" in modes["agent_loop"] and "disabled" not in modes["dag"]
     assert not any(attrs.get("href") == "/docs" for _, attrs in elements.items)
-    assert "sha256-" in page.headers["Content-Security-Policy"]
+    import base64
+    import hashlib
+    policy = page.headers["Content-Security-Policy"]
+    assert "'unsafe-inline'" not in policy
+    for tag in ("script", "style"):
+        fragment = page.text.split(f"<{tag}>", 1)[1].split(f"</{tag}>", 1)[0]
+        digest = base64.b64encode(hashlib.sha256(fragment.encode()).digest()).decode()
+        assert f"{tag}-src 'sha256-{digest}'" in policy
+    assert "{{styles}}" not in page.text and "{{scripts}}" not in page.text
     online, _, _ = factory({"model_generation": False}, provider="openai")
     online_html = online.get("/").text
     assert '<option value="dag" disabled>' in online_html and '<option value="agent_loop" disabled>' in online_html

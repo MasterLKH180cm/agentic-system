@@ -134,8 +134,8 @@ under its own namespace. CI checks byte equality with the paired revision.
   were report hashes. Callback parameters flagged by Vulture are required
   by the optimizer interface.
 - The storage facade retains leases, dispatch and lifecycle transitions.
-  Registry, memory and MCP operations live in `store_registry`. Billing
-  reservations and artifact references live in `store_usage`. The exception
+  Registry, memory and MCP operations live in `persistence/registry.py`. Billing
+  reservations and artifact references live in `persistence/usage.py`. The exception
   classes retain their public imports.
 - To roll back, stop submitting these optional workflow fields, drain
   new team and fork runs before downgrading workers, and leave immutable

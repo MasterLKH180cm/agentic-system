@@ -18,7 +18,7 @@ from agentic.memory import Memory
 from agentic.mcp_api import install_mcp_api
 from agentic.mcp_management import MCPManager
 from agentic.model import ModelGateway
-from agentic.queue_view import queue_summary
+from agentic.queue.view import queue_summary
 from agentic.schemas import ApprovalIn, MemoryIn, NAME_PATTERN, REGISTRY_MODELS, WorkflowIn
 from agentic.store import QueueFull, Store
 from agentic.telemetry import install_telemetry, trace_headers

@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from agentic.queue_stream import read_stream_page
+from agentic.queue.stream import read_stream_page
 from agentic.schemas import WorkflowIn
 from agentic.store import Store
 from agentic.telemetry import Telemetry

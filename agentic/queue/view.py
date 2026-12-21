@@ -1,7 +1,7 @@
 """Operator-selected queue class and initial wait from an authorized run snapshot."""
 from datetime import UTC, datetime
 
-from agentic.queue import queue_wait_seconds
+from agentic.queue.scheduler import queue_wait_seconds
 
 TERMINAL = {"completed", "failed", "cancelled"}
 

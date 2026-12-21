@@ -1,5 +1,7 @@
 # Agentic System
 
+[Frontend source](frontend/) · [Browser entry](frontend/index.html) · [JavaScript](frontend/js/) · [Repository map](docs/REPOSITORY.md)
+
 [![CI](https://github.com/MasterLKH180cm/agentic-system/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/MasterLKH180cm/agentic-system/actions/workflows/ci.yml)
 
 **Run durable workflows and bounded agents, inspect their evidence, and approve effects with a separate identity.**

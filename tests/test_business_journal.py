@@ -10,7 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.shared.context import RequestContext
 import pytest
 
-from agentic.business_journal import MAX_STOCK, build_tools
+from agentic.business.journal import MAX_STOCK, build_tools
 from agentic.mcp_management import validate_schema
 
 pytestmark = pytest.mark.integration

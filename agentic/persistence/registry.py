@@ -8,7 +8,7 @@ import time
 
 from agentic.schemas import NAME_PATTERN
 
-from agentic.store_common import MCPRevisionConflict, stamp
+from agentic.persistence.common import MCPRevisionConflict, stamp
 
 
 class RegistryStore:

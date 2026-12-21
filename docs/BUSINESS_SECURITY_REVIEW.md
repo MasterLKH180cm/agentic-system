@@ -16,7 +16,7 @@
 | 邊界 | 程式與驗證結論 |
 | --- | --- |
 | 操作員、租戶管理員、requester | 操作員固定 stdio 可執行檔、參數、環境及租戶白名單。租戶管理員從該清單建立連線並給予逐工具授權。requester 的執行目錄同時檢查 tenant、subject、連線和工具授權。重新 discovery 清除舊 grants。派送前以目前 revision、schema 與 target 指紋再驗證。已派出的呼叫可能完成。[管理與派送](../agentic/mcp_management.py) · [角色及撤銷測試](../tests/test_mcp_api.py) |
-| 真實營運寫入 | 帳本五種工具中，三種寫入都要求獨立 approver。worker 執行前檢查核准狀態，agent loop 排除具副作用或要求核准的工具。操作會在指定租戶內以排他寫入交易檢查數量、採購狀態與重送指紋，再一起提交變更及回執。[worker 工具檢查](../agentic/tools.py) · [帳本](../agentic/business_journal.py) · [帳本隔離與交易測試](../tests/test_business_journal.py) |
+| 真實營運寫入 | 帳本五種工具中，三種寫入都要求獨立 approver。worker 執行前檢查核准狀態，agent loop 排除具副作用或要求核准的工具。操作會在指定租戶內以排他寫入交易檢查數量、採購狀態與重送指紋，再一起提交變更及回執。[worker 工具檢查](../agentic/tools.py) · [帳本](../agentic/business/journal.py) · [帳本隔離與交易測試](../tests/test_business_journal.py) |
 | 本機 stdio 與檔案 | 個人預設只提供 19 種無狀態工具。帳本路徑和租戶由擁有主機權限的操作員設定，公用工具參數僅接受業務欄位。SQLite 查詢使用參數綁定並包含租戶條件，新建檔案要求模式 0600。能直接啟動 stdio 且可存取帳本的主機帳號位於信任範圍內。`agentic/operation_id` 是重送識別，獨立核准由 Agentic 工作流服務執行。持久卷、原有檔案及其備份的存取權由部署維護。[主機輸入及選取](../agentic/business_mcp.py) · [部署指引](BUSINESS_TOOLS.md) |
 | 輸入、結果與診斷 | 託管工具以本機 JSON Schema 驗證，控制結構深度、節點數、輸入／結果與傳輸位元組上限。MCP 結果保留外部工具的來源標記。受管 SDK 診斷經遮蔽，stdio 子程序 stderr 捨棄。正常工具輸出仍可能包含使用者提交的內容。[框架](../agentic/mcp_transport.py) · [診斷測試](../tests/test_mcp_diagnostics_integration.py) |
 | 工作流資料與讀取權 | 工作流參數、結果及當時的獲准工具規格是持久化業務資料。查工作流與事件按租戶、workflow:read 和 namespace 條件授權，同一租戶的共用 namespace 可由具該範圍讀權的人員讀取。部門敏感資料需使用有對應讀取限制的 namespace。營運 SQLite 回執保存成功操作的結果，以支援重試。組織自行設定卷加密、備份保存及刪除週期。[讀取授權](../agentic/auth.py) · [工作流儲存](../agentic/store.py) |

@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError, validate_call
 
-from agentic.business_office import TOOLS
+from agentic.business.office import TOOLS
 
 pytestmark = pytest.mark.unit
 CASES = {fn.__name__: (validate_call(fn, config={"strict": True}), sample) for _, fn, sample in TOOLS}

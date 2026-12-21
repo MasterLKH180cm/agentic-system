@@ -29,6 +29,9 @@ e2e = ["playwright==1.62.0"]
 [tool.hatch.build.targets.wheel]
 packages = ["agentic"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"frontend" = "agentic/frontend"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]

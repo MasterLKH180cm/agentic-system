@@ -7,7 +7,7 @@ import math
 import uuid
 
 
-from agentic.store_common import BudgetExceeded, LeaseLost, stamp
+from agentic.persistence.common import BudgetExceeded, LeaseLost, stamp
 
 
 class UsageStore:

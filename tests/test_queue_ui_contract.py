@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentic.api import create_app
-from agentic.queue_view import queue_summary
+from agentic.queue.view import queue_summary
 
 A = {"Authorization": "Bearer first"}
 B = {"Authorization": "Bearer second"}

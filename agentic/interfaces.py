@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import json
 import os
-from pathlib import Path
+from agentic.web_assets import javascript, source_root
 import re
 import time
 
@@ -12,14 +12,17 @@ from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import ValidationError
 
-from agentic.queue_stream import read_stream_page
-from agentic.queue_view import TERMINAL, queue_summary
+from agentic.queue.stream import read_stream_page
+from agentic.queue.view import TERMINAL, queue_summary
 from agentic.schemas import WorkflowIn
 from agentic.async_io import run_sync
 
 
 def dashboard_html(config):
-    html = (Path(__file__).parent / "static" / "index.html").read_text()
+    root = source_root()
+    template = (root / "index.html").read_text(encoding="utf-8")
+    styles = (root / "style.css").read_text(encoding="utf-8")
+    html = template.replace("{{styles}}", styles).replace("{{scripts}}", javascript())
     features = config.features
     goal_generation = config.provider == "offline" or features.enabled("model_generation")
     modes = {name: features.enabled(name) and goal_generation for name in ("dag", "agent_loop")}
@@ -64,10 +67,12 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
         # Inline script is static and hash-authorized; data is rendered via textContent.
         script = html.split("<script>", 1)[1].split("</script>", 1)[0]
         import base64
+        styles = html.split("<style>", 1)[1].split("</style>", 1)[0]
         digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        style_digest = base64.b64encode(hashlib.sha256(styles.encode()).digest()).decode()
         return HTMLResponse(html, headers={
             "Content-Security-Policy": "default-src 'self'; script-src 'sha256-" + digest
-            + "'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            + "'; style-src 'sha256-" + style_digest + "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         })
 
