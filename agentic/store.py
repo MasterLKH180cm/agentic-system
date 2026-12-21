@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 import time
+from time import monotonic, sleep
 from typing import Iterator
 import uuid
 
@@ -111,7 +112,7 @@ _SQLITE_TIMEOUT = 20
 
 def _enable_wal(conn: sqlite3.Connection, *, timeout: float = _SQLITE_TIMEOUT) -> None:
     """Concurrent first opens can fail a journal upgrade without calling SQLite's busy handler."""
-    deadline = time.monotonic() + timeout
+    deadline = monotonic() + timeout
     delay = 0.005
     conn.execute("PRAGMA busy_timeout=0")
     try:
@@ -120,11 +121,11 @@ def _enable_wal(conn: sqlite3.Connection, *, timeout: float = _SQLITE_TIMEOUT) -
                 mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
             except sqlite3.OperationalError as exc:
                 # Extended SQLite result codes carry the primary code in the low byte.
-                remaining = deadline - time.monotonic()
+                remaining = deadline - monotonic()
                 code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
                 if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or remaining <= 0:
                     raise
-                time.sleep(min(delay, remaining))
+                sleep(min(delay, remaining))
                 delay = min(delay * 2, 0.1)
             else:
                 if mode != "wal":

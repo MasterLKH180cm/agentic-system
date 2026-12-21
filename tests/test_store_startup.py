@@ -3,8 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import sqlite3
 from threading import Barrier
-from time import monotonic
-from types import SimpleNamespace
 
 import pytest
 
@@ -38,7 +36,7 @@ def test_wal_retries_only_during_initialization(tmp_path, monkeypatch):
             delays.append(delay)
             holder.rollback()
 
-        monkeypatch.setattr(store, "time", SimpleNamespace(monotonic=monotonic, sleep=release))
+        monkeypatch.setattr(store, "sleep", release)
         db = store.Store(path)
         assert len(delays) == 1 and 0 < delays[0] <= 0.1
         monkeypatch.setattr(store, "_enable_wal", lambda _: pytest.fail("unexpected WAL upgrade"))
@@ -59,7 +57,7 @@ def test_wal_deadline_keeps_original_error_and_resets_timeout(tmp_path):
 def test_wal_does_not_retry_readonly_database(tmp_path, monkeypatch):
     path = tmp_path / "readonly.db"
     path.touch()
-    monkeypatch.setattr(store, "time", SimpleNamespace(monotonic=monotonic, sleep=pytest.fail))
+    monkeypatch.setattr(store, "sleep", pytest.fail)
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
         with pytest.raises(sqlite3.OperationalError) as error:
             store._enable_wal(conn)
