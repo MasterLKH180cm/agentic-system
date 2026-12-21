@@ -37,6 +37,57 @@ class Worker:
                     task.cancel()
                     return
 
+    async def _execute_step(self, remaining, job):
+        async with asyncio.timeout(max(0, remaining())):
+            inputs = await run_sync(self.store.input_results, job["run_id"], job["depends_on"])
+            snapshot = job.get("specification", {}).get("feature_flags")
+            with span("workflow.step", {"run.id": job["run_id"], "step.id": job["id"],
+                                        "tool.name": job["tool"]},
+                      parent=job.get("specification", {}).get("_traceparent"),
+                      allowed=self.tools.config.features.enabled("telemetry", snapshot)):
+                result = await self.tools.execute(job, inputs)
+            # A non-yielding handler cannot evade the elapsed deadline.
+            if remaining() <= 0:
+                raise TimeoutError("Execution deadline elapsed")
+            await run_sync(self.store.complete, job, result)
+
+    async def _execute_and_finalize(self, remaining, job):
+        try:
+            await self._execute_step(remaining, job)
+        except LeaseLost:
+            pass
+        except BudgetExceeded:
+            await run_sync(self.store.complete, job, {
+                "outcome": "budget_exhausted", "stop_reason": "model_budget",
+                "answer": "Execution stopped at the configured model budget.", "citations": [],
+            })
+        except TimeoutError:
+            await run_sync(self.store.complete, job, deadline_result())
+        except FeatureDisabled as exc:
+            await run_sync(self.store.complete, job, {"outcome": "policy_denied", "stop_reason": "feature_disabled",
+                                                     "feature": exc.feature, "answer": str(exc), "citations": []})
+        except PermissionError:
+            await run_sync(self.store.complete, job, {
+                "outcome": "policy_denied", "stop_reason": "execution_policy",
+                "answer": "Execution was denied by the workflow policy.", "citations": [],
+            })
+        except OffloadBusy:
+            # No unbounded retry queue. The durable lease/attempt policy
+            # recovers this unfinished execution when capacity returns.
+            LOG.warning("persistence capacity occupied run=%s step=%s", job["run_id"], job["id"])
+        except (MCPConfigurationError, MCPContractError, MCPToolError) as exc:
+            # Repeating an invalid pinned contract/configuration or an
+            # explicit business rejection cannot repair it. Only genuine
+            # transport failures retain the bounded idempotent retry policy.
+            await run_sync(self.store.fail, job, type(exc).__name__ + ": MCP operation rejected", terminal=True)
+        except HistoricalScopeError:
+            await run_sync(self.store.fail, job, "Historical search requires RAG to confirm the requested as_of", terminal=True)
+        except Exception as exc:
+            # Exceptions may carry provider bodies or secrets. Persist only type.
+            error = type(exc).__name__ + ": tool execution failed"
+            LOG.warning("workflow step failed run=%s step=%s type=%s", job["run_id"], job["id"], type(exc).__name__)
+            await run_sync(self.store.fail, job, error)
+
     async def process(self, job: dict) -> None:
         if job.get("initial_queue_wait_seconds") is not None:
             get_telemetry(self.tools.config.features.enabled("telemetry")).queue_first_dispatch(
@@ -51,56 +102,8 @@ class Worker:
         def remaining():
             return min(local_deadline - time.monotonic(), persisted_deadline - time.time())
 
-        async def execute_and_finalize():
-            try:
-                async with asyncio.timeout(max(0, remaining())):
-                    inputs = await run_sync(self.store.input_results, job["run_id"], job["depends_on"])
-                    snapshot = job.get("specification", {}).get("feature_flags")
-                    with span("workflow.step", {"run.id": job["run_id"], "step.id": job["id"],
-                                                "tool.name": job["tool"]},
-                              parent=job.get("specification", {}).get("_traceparent"),
-                              allowed=self.tools.config.features.enabled("telemetry", snapshot)):
-                        result = await self.tools.execute(job, inputs)
-                    # A non-yielding handler cannot evade the elapsed deadline.
-                    if remaining() <= 0:
-                        raise TimeoutError("Execution deadline elapsed")
-                    await run_sync(self.store.complete, job, result)
-            except LeaseLost:
-                pass
-            except BudgetExceeded:
-                await run_sync(self.store.complete, job, {
-                    "outcome": "budget_exhausted", "stop_reason": "model_budget",
-                    "answer": "Execution stopped at the configured model budget.", "citations": [],
-                })
-            except TimeoutError:
-                await run_sync(self.store.complete, job, deadline_result())
-            except FeatureDisabled as exc:
-                await run_sync(self.store.complete, job, {"outcome": "policy_denied", "stop_reason": "feature_disabled",
-                                                         "feature": exc.feature, "answer": str(exc), "citations": []})
-            except PermissionError:
-                await run_sync(self.store.complete, job, {
-                    "outcome": "policy_denied", "stop_reason": "execution_policy",
-                    "answer": "Execution was denied by the workflow policy.", "citations": [],
-                })
-            except OffloadBusy:
-                # No unbounded retry queue. The durable lease/attempt policy
-                # recovers this unfinished execution when capacity returns.
-                LOG.warning("persistence capacity occupied run=%s step=%s", job["run_id"], job["id"])
-            except (MCPConfigurationError, MCPContractError, MCPToolError) as exc:
-                # Repeating an invalid pinned contract/configuration or an
-                # explicit business rejection cannot repair it. Only genuine
-                # transport failures retain the bounded idempotent retry policy.
-                await run_sync(self.store.fail, job, type(exc).__name__ + ": MCP operation rejected", terminal=True)
-            except HistoricalScopeError:
-                await run_sync(self.store.fail, job, "Historical search requires RAG to confirm the requested as_of", terminal=True)
-            except Exception as exc:
-                # Exceptions may carry provider bodies or secrets. Persist only type.
-                error = type(exc).__name__ + ": tool execution failed"
-                LOG.warning("workflow step failed run=%s step=%s type=%s", job["run_id"], job["id"], type(exc).__name__)
-                await run_sync(self.store.fail, job, error)
-
         # Renewal includes durable completion/failure, not only tool execution.
-        task = asyncio.create_task(execute_and_finalize())
+        task = asyncio.create_task(self._execute_and_finalize(remaining, job))
         monitor = asyncio.create_task(self._watch(job, task))
         try:
             await task

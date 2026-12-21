@@ -62,19 +62,22 @@ class RetrievalAssessment(BaseModel):
     refusal_reason: RefusalReason | None
     admission: Admission
 
+    def _validate_refusal(self, gate):
+        if self.supported is not False or self.refusal_reason is None or gate.decision != "abstain" or gate.accepted_count:
+            raise ValueError("Contradictory retrieval refusal")
+        expected = {"no_candidates": {"no_candidates"},
+                    "below_admission_threshold": {"calibrated_reranker", "calibrated_answerability"},
+                    "model_rejected": {"model_review"}, "context_budget_exhausted": {"context_budget"}}
+        if gate.basis not in expected[self.refusal_reason]:
+            raise ValueError("Refusal reason conflicts with admission basis")
+        if self.refusal_reason == "no_candidates" and gate.candidate_count:
+            raise ValueError("No-candidate refusal contains candidates")
+
     @model_validator(mode="after")
     def consistent(self):
         gate = self.admission
         if self.outcome == "insufficient_evidence":
-            if self.supported is not False or self.refusal_reason is None or gate.decision != "abstain" or gate.accepted_count:
-                raise ValueError("Contradictory retrieval refusal")
-            expected = {"no_candidates": {"no_candidates"},
-                        "below_admission_threshold": {"calibrated_reranker", "calibrated_answerability"},
-                        "model_rejected": {"model_review"}, "context_budget_exhausted": {"context_budget"}}
-            if gate.basis not in expected[self.refusal_reason]:
-                raise ValueError("Refusal reason conflicts with admission basis")
-            if self.refusal_reason == "no_candidates" and gate.candidate_count:
-                raise ValueError("No-candidate refusal contains candidates")
+            self._validate_refusal(gate)
         elif self.supported is False or self.refusal_reason is not None or gate.decision == "abstain":
             raise ValueError("Contradictory retrieval success")
         elif gate.decision == "unassessed":
@@ -122,17 +125,7 @@ def parse_assessment(data: dict, citation_count: int) -> dict:
     return result
 
 
-def normalize_structured(value) -> dict | None:
-    """Only finite exact aggregates with complete dataset provenance are evidence."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise ValueError("Invalid structured result")
-    aggregate, provenance = value.get("aggregate"), value.get("provenance")
-    if aggregate is None:
-        return None
-    if not isinstance(aggregate, dict) or set(aggregate) - {"operation", "field", "value", "matched_rows"}:
-        raise ValueError("Invalid structured aggregate")
+def _aggregate_fields(aggregate, value):
     operation, number, count = aggregate.get("operation"), aggregate.get("value"), aggregate.get("matched_rows")
     if operation not in {"count", "sum", "mean", "min", "max"}:
         raise ValueError("Invalid structured operation")
@@ -153,6 +146,10 @@ def normalize_structured(value) -> dict | None:
         raise ValueError("Structured numeric aggregate requires a field")
     if field is not None and (not isinstance(field, str) or not 1 <= len(field) <= 128):
         raise ValueError("Invalid structured field")
+    return operation, number, field, count
+
+
+def _provenance_datasets(provenance):
     if not isinstance(provenance, dict) or set(provenance) != {"datasets"}:
         raise ValueError("Structured evidence requires dataset provenance")
     datasets = provenance["datasets"]
@@ -170,6 +167,22 @@ def normalize_structured(value) -> dict | None:
             raise ValueError("Duplicate structured dataset")
         seen.add(identity)
         clean.append(dict(dataset))
+    return clean
+
+
+def normalize_structured(value) -> dict | None:
+    """Only finite exact aggregates with complete dataset provenance are evidence."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Invalid structured result")
+    aggregate, provenance = value.get("aggregate"), value.get("provenance")
+    if aggregate is None:
+        return None
+    if not isinstance(aggregate, dict) or set(aggregate) - {"operation", "field", "value", "matched_rows"}:
+        raise ValueError("Invalid structured aggregate")
+    operation, number, field, count = _aggregate_fields(aggregate, value)
+    clean = _provenance_datasets(provenance)
     return {"aggregate": {"operation": operation, "field": field, "value": number, "matched_rows": count},
             "provenance": {"datasets": clean}}
 
@@ -193,14 +206,7 @@ def require_admission(assessment: dict, structured: dict | None, policy: str, pr
         raise PermissionError("RAG evidence does not satisfy the snapshotted admission policy")
 
 
-def safe_metadata(result: dict, profiles: list | tuple = ()) -> dict:
-    """Event fields contain enums/counts, never provider explanations or sources."""
-    output = {}
-    for key in ("refusal_reason", "last_refusal_reason"):
-        if result.get(key) in REFUSAL_REASONS:
-            output[key] = result[key]
-    retrieval = result.get("retrieval", {})
-    retrieval = retrieval if isinstance(retrieval, dict) else {}
+def _admission_metadata(retrieval, output, profiles):
     gate = retrieval.get("admission", {})
     if isinstance(gate, dict):
         if gate.get("decision") in {"accept", "abstain", "unassessed"}:
@@ -213,6 +219,17 @@ def safe_metadata(result: dict, profiles: list | tuple = ()) -> dict:
             value = gate.get(key)
             if type(value) is int and 0 <= value <= 1_000_000:
                 output[key] = value
+
+
+def safe_metadata(result: dict, profiles: list | tuple = ()) -> dict:
+    """Event fields contain enums/counts, never provider explanations or sources."""
+    output = {}
+    for key in ("refusal_reason", "last_refusal_reason"):
+        if result.get(key) in REFUSAL_REASONS:
+            output[key] = result[key]
+    retrieval = result.get("retrieval", {})
+    retrieval = retrieval if isinstance(retrieval, dict) else {}
+    _admission_metadata(retrieval, output, profiles)
     if retrieval.get("outcome") in {"success", "insufficient_evidence"}:
         output["retrieval_outcome"] = retrieval["outcome"]
     if retrieval.get("refusal_reason") in REFUSAL_REASONS:

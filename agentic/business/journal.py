@@ -105,14 +105,7 @@ def _purchase(conn: sqlite3.Connection | None, tenant: str, request_id: str) -> 
     return {"found": True, **dict(row)}
 
 
-def build_tools(database: Path, tenant: str) -> tuple:
-    """Bind tools to trusted startup values. Discovery requires no database access."""
-    if not database.is_absolute():
-        raise ValueError("Set an absolute journal database path")
-    if not isinstance(tenant, str) or not 1 <= len(tenant) <= 100:
-        raise ValueError("Set an explicit journal tenant")
-    _identifier(tenant)
-
+def _stock_tools(tenant, database):
     def warehouse_record_movement(sku: Identifier, location: Identifier, movement: Movement,
                                   quantity: Quantity, ctx: Context) -> dict:
         """Record a receipt or issue of whole units at one stock location and return its resulting balance."""
@@ -136,7 +129,10 @@ def build_tools(database: Path, tenant: str) -> tuple:
         """Look up whole units on hand for a single SKU and stock location in the local journal."""
         with _database(database, write=False) as conn:
             return {"sku": sku, "location": location, "quantity_on_hand": _balance(conn, tenant, sku, location)}
+    return warehouse_record_movement, warehouse_stock_balance
 
+
+def _purchase_tools(tenant, database):
     def erp_create_purchase_request(request_id: Identifier, sku: Identifier, quantity: Quantity,
                                     department: Identifier, ctx: Context) -> dict:
         """Create a local purchase request for whole units, using the department's unique request ID."""
@@ -172,7 +168,19 @@ def build_tools(database: Path, tenant: str) -> tuple:
             return _purchase(conn, tenant, request_id)
 
         return _mutate(database, tenant, ctx, "erp_update_purchase_status", change, apply)
+    return erp_create_purchase_request, erp_purchase_request_status, erp_update_purchase_status
 
+
+def build_tools(database: Path, tenant: str) -> tuple:
+    """Bind tools to trusted startup values. Discovery requires no database access."""
+    if not database.is_absolute():
+        raise ValueError("Set an absolute journal database path")
+    if not isinstance(tenant, str) or not 1 <= len(tenant) <= 100:
+        raise ValueError("Set an explicit journal tenant")
+    _identifier(tenant)
+
+    warehouse_record_movement, warehouse_stock_balance = _stock_tools(tenant, database)
+    erp_create_purchase_request, erp_purchase_request_status, erp_update_purchase_status = _purchase_tools(tenant, database)
     stock = {"sku": "PAPER-A4", "location": "MAIN"}
     purchase = {"request_id": "PR-1042"}
     return (

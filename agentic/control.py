@@ -98,35 +98,8 @@ class ControlPlane:
                 for step in offline_plan(payload.goal):
                     features.require_tool(step.tool)
 
-    def resolve(self, tenant: str, payload: WorkflowIn, *, mcp_snapshot: list | None = None) -> tuple[WorkflowIn, dict]:
-        self.validate_submission_features(payload)
-        server = self.server_policy(tenant).model_dump()
-        policy = server
-        snapshots = {}
-        if payload.policy_id:
-            policy = self.store.definition(tenant, "policies", payload.policy_id, payload.policy_version)
-            if policy is None:
-                raise LookupError("Policy definition not found")
-            snapshots["policy"] = policy
-        allowed = set(server["allowed_tools"]) & set(policy["allowed_tools"])
-        allowed = {tool for tool in allowed if self.settings.features.tool_enabled(
-            tool, online=self.settings.provider != "offline",
-        )}
-        namespaces = set(server["allowed_namespaces"]) & set(policy["allowed_namespaces"])
-        agent = None
-        namespace = payload.memory_namespace
-        if payload.agent_id:
-            agent = self.store.definition(tenant, "agents", payload.agent_id, payload.agent_version)
-            if agent is None:
-                raise LookupError("Agent definition not found")
-            snapshots["agent"] = agent
-            allowed &= set(agent["allowed_tools"]) | {"agent.run"}
-            if "memory_namespace" in payload.model_fields_set and namespace != agent["memory_namespace"]:
-                raise PermissionError("Agent memory namespace cannot be overridden")
-            namespace = agent["memory_namespace"]
-        if namespace not in namespaces:
-            raise PermissionError("Workflow memory namespace is not allowed")
-
+    @staticmethod
+    def _mcp_bindings(mcp_snapshot, payload, allowed):
         bindings = deepcopy(mcp_snapshot or [])
         if payload.runtime_mode == "agent_loop":
             bindings = [binding for binding in bindings
@@ -135,14 +108,10 @@ class ControlPlane:
             allowed.discard("mcp.call")
         if "mcp.call" not in allowed:
             bindings = []
+        return bindings
 
-        def bounded(name: str, extra: int | None = None) -> int:
-            maximum = min(server[name], policy[name], extra if extra is not None else server[name])
-            requested = getattr(payload, name)
-            if name in payload.model_fields_set and requested > maximum:
-                raise PermissionError(f"Requested {name} exceeds policy")
-            return min(requested, maximum)
-
+    @staticmethod
+    def _cost_limit(server, policy, payload):
         cost_limits = [value for value in (server["max_cost_usd"], policy["max_cost_usd"]) if value is not None]
         cost = payload.max_cost_usd
         if cost_limits:
@@ -150,30 +119,9 @@ class ControlPlane:
             if cost is not None and cost > ceiling:
                 raise PermissionError("Requested cost budget exceeds policy")
             cost = min(cost, ceiling) if cost is not None else ceiling
-        specification = {
-            "feature_flags": self.settings.features.effective(),
-            "evidence_contract_version": 2,
-            "rag_admission_policy": self.settings.rag_admission_policy,
-            "rag_admission_profile_ids": list(self.settings.rag_admission_profile_ids),
-            "runtime_mode": payload.runtime_mode,
-            "allowed_tools": sorted(allowed), "allowed_namespaces": sorted(namespaces),
-            "mcp_bindings": bindings,
-            "memory_namespace": namespace,
-            "max_steps": min(server["max_steps"], policy["max_steps"]),
-            "max_rounds": bounded("max_rounds", agent["max_rounds"] if agent else None),
-            "max_model_tokens": bounded("max_model_tokens"), "max_cost_usd": cost,
-            "definitions": snapshots,
-            "instructions": agent["instructions"] if agent else "",
-            "evaluator": agent["evaluator"] if agent else (
-                "arithmetic" if offline_plan(payload.goal)[0].tool == "math.calculate" else "evidence"
-            ),
-        }
-        if payload.prompt_id:
-            prompt = self.store.definition(tenant, "prompts", payload.prompt_id, payload.prompt_version)
-            if prompt is None:
-                raise LookupError("Planner prompt not found")
-            snapshots["prompt"] = prompt
-            specification["instructions"] = prompt["instructions"]
+        return cost
+
+    def _compile_steps(self, payload, tenant, specification, allowed, snapshots):
         if payload.team:
             steps = compile_team(self, tenant, payload, specification)
         elif payload.runtime_mode == "agent_loop":
@@ -200,5 +148,75 @@ class ControlPlane:
             steps = offline_plan(payload.goal)
             self.validate_steps(steps, specification, features=self.settings.features)
         # These compiled engine steps are never accepted from a client payload.
+        return steps
+
+    def _agent_namespace(self, payload, tenant, snapshots, allowed, namespaces):
+        agent = None
+        namespace = payload.memory_namespace
+        if payload.agent_id:
+            agent = self.store.definition(tenant, "agents", payload.agent_id, payload.agent_version)
+            if agent is None:
+                raise LookupError("Agent definition not found")
+            snapshots["agent"] = agent
+            allowed &= set(agent["allowed_tools"]) | {"agent.run"}
+            if "memory_namespace" in payload.model_fields_set and namespace != agent["memory_namespace"]:
+                raise PermissionError("Agent memory namespace cannot be overridden")
+            namespace = agent["memory_namespace"]
+        if namespace not in namespaces:
+            raise PermissionError("Workflow memory namespace is not allowed")
+        return agent, namespace
+
+    def resolve(self, tenant: str, payload: WorkflowIn, *, mcp_snapshot: list | None = None) -> tuple[WorkflowIn, dict]:
+        self.validate_submission_features(payload)
+        server = self.server_policy(tenant).model_dump()
+        policy = server
+        snapshots = {}
+        if payload.policy_id:
+            policy = self.store.definition(tenant, "policies", payload.policy_id, payload.policy_version)
+            if policy is None:
+                raise LookupError("Policy definition not found")
+            snapshots["policy"] = policy
+        allowed = set(server["allowed_tools"]) & set(policy["allowed_tools"])
+        allowed = {tool for tool in allowed if self.settings.features.tool_enabled(
+            tool, online=self.settings.provider != "offline",
+        )}
+        namespaces = set(server["allowed_namespaces"]) & set(policy["allowed_namespaces"])
+        agent, namespace = self._agent_namespace(payload, tenant, snapshots, allowed, namespaces)
+
+        bindings = self._mcp_bindings(mcp_snapshot, payload, allowed)
+
+        def bounded(name: str, extra: int | None = None) -> int:
+            maximum = min(server[name], policy[name], extra if extra is not None else server[name])
+            requested = getattr(payload, name)
+            if name in payload.model_fields_set and requested > maximum:
+                raise PermissionError(f"Requested {name} exceeds policy")
+            return min(requested, maximum)
+
+        cost = self._cost_limit(server, policy, payload)
+        specification = {
+            "feature_flags": self.settings.features.effective(),
+            "evidence_contract_version": 2,
+            "rag_admission_policy": self.settings.rag_admission_policy,
+            "rag_admission_profile_ids": list(self.settings.rag_admission_profile_ids),
+            "runtime_mode": payload.runtime_mode,
+            "allowed_tools": sorted(allowed), "allowed_namespaces": sorted(namespaces),
+            "mcp_bindings": bindings,
+            "memory_namespace": namespace,
+            "max_steps": min(server["max_steps"], policy["max_steps"]),
+            "max_rounds": bounded("max_rounds", agent["max_rounds"] if agent else None),
+            "max_model_tokens": bounded("max_model_tokens"), "max_cost_usd": cost,
+            "definitions": snapshots,
+            "instructions": agent["instructions"] if agent else "",
+            "evaluator": agent["evaluator"] if agent else (
+                "arithmetic" if offline_plan(payload.goal)[0].tool == "math.calculate" else "evidence"
+            ),
+        }
+        if payload.prompt_id:
+            prompt = self.store.definition(tenant, "prompts", payload.prompt_id, payload.prompt_version)
+            if prompt is None:
+                raise LookupError("Planner prompt not found")
+            snapshots["prompt"] = prompt
+            specification["instructions"] = prompt["instructions"]
+        steps = self._compile_steps(payload, tenant, specification, allowed, snapshots)
         compiled = payload.model_copy(update={"steps": steps})
         return compiled, specification

@@ -14,23 +14,27 @@ from agentic.store import LeaseLost, Store
 from agentic.async_io import run_sync
 
 
+def _evaluate_arithmetic(observations, goal):
+    from agentic.tools import safe_calculate
+    values = [item["result"].get("value") for item in observations.values()
+              if item["tool"] == "math.calculate"]
+    valid = bool(values) and all(type(v) in {int, float} and math.isfinite(v) for v in values)
+    requested = offline_plan(goal)
+    if requested[0].tool != "math.calculate":
+        valid = False
+    elif valid:
+        expected = safe_calculate(requested[0].args["expression"])
+        valid = math.isclose(values[-1], expected, rel_tol=1e-12, abs_tol=1e-12)
+    return {"accepted": valid, "reason": "verified_arithmetic" if valid else "arithmetic_mismatch",
+            "answer": str(values[-1]) if valid else "", "citations": [],
+            "evaluator": "bounded_arithmetic"}
+
+
 def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dict | None = None,
              *, policy: str = "compatibility", profiles: list | tuple = ()) -> dict:
     """Deterministic evidence checks; lexical support is not a semantic proof."""
     if evaluator == "arithmetic":
-        from agentic.tools import safe_calculate
-        values = [item["result"].get("value") for item in observations.values()
-                  if item["tool"] == "math.calculate"]
-        valid = bool(values) and all(type(v) in {int, float} and math.isfinite(v) for v in values)
-        requested = offline_plan(goal)
-        if requested[0].tool != "math.calculate":
-            valid = False
-        elif valid:
-            expected = safe_calculate(requested[0].args["expression"])
-            valid = math.isclose(values[-1], expected, rel_tol=1e-12, abs_tol=1e-12)
-        return {"accepted": valid, "reason": "verified_arithmetic" if valid else "arithmetic_mismatch",
-                "answer": str(values[-1]) if valid else "", "citations": [],
-                "evaluator": "bounded_arithmetic"}
+        return _evaluate_arithmetic(observations, goal)
     original = {name: item["result"] for name, item in observations.items()
                 if item["tool"] in {"rag.search", "memory.search", "math.calculate", "data.merge", "mcp.call"}}
     original.update({name: item["result"] for name, item in observations.items()
@@ -101,12 +105,27 @@ class AgentRuntime:
         if not await run_sync(self.store.checkpoint, job, copy.deepcopy(state), event=event, details=details):
             raise LeaseLost("Runtime lease or workflow is no longer active")
 
-    async def run(self, job: dict) -> dict:
-        specification = job["specification"]
-        snapshot = specification.get("feature_flags")
-        features = self.tools.config.features
-        features.require("agent_loop", snapshot)
-        policy, profiles = self.tools.evidence_policy(job)
+    async def _execute_steps(self, state, specification, features, job, profiles):
+        steps = [Step.model_validate(s) for s in state["plan"]]
+        ControlPlane.validate_steps(steps, specification, loop=True, features=features,
+                                    online=self.tools.config.provider != "offline")
+        while len(state["observations"]) < len(steps):
+            step = next((s for s in steps if s.id not in state["observations"]
+                         and all(dep in state["observations"] for dep in s.depends_on)), None)
+            if step is None:
+                raise ValueError("Checkpoint plan cannot make progress")
+            inputs = {dep: state["observations"][dep]["result"] for dep in step.depends_on}
+            if step.tool == "model.summarize" and state["memory"]["citations"]:
+                inputs["recalled_memory"] = state["memory"]
+            nested_job = {**job, "id": f"round{state['round']}:{step.id}", "tool": step.tool,
+                          "args": step.args, "approved": False, "in_agent_loop": True}
+            result = await self.tools.execute(nested_job, inputs)
+            state["observations"][step.id] = {"tool": step.tool, "result": bounded_result(result)}
+            state["cursor"] = len(state["observations"])
+            await self.save(job, state, "tool_observed", {"round": state["round"], "tool": step.tool,
+                                                   "cursor": state["cursor"], **safe_metadata(result, profiles)})
+
+    def _restore_checkpoint(self, job, features, snapshot, specification):
         state = copy.deepcopy(job.get("checkpoint") or {})
         if state.get("memory", {}).get("citations"):
             features.require("memory", snapshot)
@@ -118,6 +137,15 @@ class AgentRuntime:
             # Reassess existing observations without replaying their tool calls.
             if state.get("result", {}).get("outcome") == "success":
                 state["finished"] = False
+        return state
+
+    async def run(self, job: dict) -> dict:
+        specification = job["specification"]
+        snapshot = specification.get("feature_flags")
+        features = self.tools.config.features
+        features.require("agent_loop", snapshot)
+        policy, profiles = self.tools.evidence_policy(job)
+        state = self._restore_checkpoint(job, features, snapshot, specification)
         if state.get("finished"):
             return state["result"]
         if not state:
@@ -141,24 +169,7 @@ class AgentRuntime:
                                             online=self.tools.config.provider != "offline")
                 state["plan"] = [step.model_dump() for step in steps]
                 await self.save(job, state, "round_planned", {"round": state["round"], "steps": len(steps)})
-            steps = [Step.model_validate(s) for s in state["plan"]]
-            ControlPlane.validate_steps(steps, specification, loop=True, features=features,
-                                        online=self.tools.config.provider != "offline")
-            while len(state["observations"]) < len(steps):
-                step = next((s for s in steps if s.id not in state["observations"]
-                             and all(dep in state["observations"] for dep in s.depends_on)), None)
-                if step is None:
-                    raise ValueError("Checkpoint plan cannot make progress")
-                inputs = {dep: state["observations"][dep]["result"] for dep in step.depends_on}
-                if step.tool == "model.summarize" and state["memory"]["citations"]:
-                    inputs["recalled_memory"] = state["memory"]
-                nested_job = {**job, "id": f"round{state['round']}:{step.id}", "tool": step.tool,
-                              "args": step.args, "approved": False, "in_agent_loop": True}
-                result = await self.tools.execute(nested_job, inputs)
-                state["observations"][step.id] = {"tool": step.tool, "result": bounded_result(result)}
-                state["cursor"] = len(state["observations"])
-                await self.save(job, state, "tool_observed", {"round": state["round"], "tool": step.tool,
-                                                       "cursor": state["cursor"], **safe_metadata(result, profiles)})
+            await self._execute_steps(state, specification, features, job, profiles)
             assessment = state.get("evaluation")
             if assessment is None:
                 assessment = evaluate(job["goal"], state["observations"], specification["evaluator"], state["memory"],

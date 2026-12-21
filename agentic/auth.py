@@ -76,9 +76,7 @@ class RateLimiter:
 
 
 class Authenticator:
-    def __init__(self, config):
-        self.config = config
-        self.production = os.getenv("AGENT_ENV", "production").lower() not in {"development", "test"}
+    def _load_approvers(self, config):
         self.approvers = json.loads(os.getenv("AGENT_APPROVER_KEYS_JSON", "{}"))
         if not self.approvers and not self.production:
             self.approvers = {"local-approver-key": "local"}
@@ -90,9 +88,8 @@ class Authenticator:
             raise ValueError("Requester and approver credentials must be disjoint")
         if self.production and any(len(k) < 24 for k in self.approvers):
             raise ValueError("Production approver credentials require at least 24 characters")
-        # A requester may invoke explicitly granted tools, but cannot install a
-        # connection or grant itself a new capability. Administration is opt-in
-        # even in development; there is no well-known default admin credential.
+
+    def _load_admins(self, config):
         raw_admins = os.getenv("AGENT_MCP_ADMIN_KEYS_JSON") or "{}"
 
         def unique_admins(pairs):
@@ -118,6 +115,15 @@ class Authenticator:
             raise ValueError("MCP administrator, requester and approver credentials must be disjoint")
         if self.production and any(len(key) < 24 for key in self.mcp_admins):
             raise ValueError("Production MCP administrator credentials require at least 24 characters")
+
+    def __init__(self, config):
+        self.config = config
+        self.production = os.getenv("AGENT_ENV", "production").lower() not in {"development", "test"}
+        self._load_approvers(config)
+        # A requester may invoke explicitly granted tools, but cannot install a
+        # connection or grant itself a new capability. Administration is opt-in
+        # even in development; there is no well-known default admin credential.
+        self._load_admins(config)
         self.issuer = os.getenv("AGENT_OIDC_ISSUER", "")
         self.audience = os.getenv("AGENT_OIDC_AUDIENCE", "")
         jwks_url = os.getenv("AGENT_OIDC_JWKS_URL", "")
@@ -153,6 +159,34 @@ class Authenticator:
             permissions &= explicit_scopes
         return Principal(tenant, subject, frozenset(roles), frozenset(permissions), attributes or {})
 
+    def _authenticate_jwt(self, token):
+        try:
+            header = jwt.get_unverified_header(token)
+            if header.get("alg") not in self.algorithms:
+                raise ValueError("Disallowed signing algorithm")
+            key = self.jwks.get_signing_key_from_jwt(token).key
+            claims = jwt.decode(token, key, algorithms=list(self.algorithms), issuer=self.issuer,
+                                audience=self.audience, options={"require": ["exp", "iat", "sub", "iss", "aud"]})
+            tenant = claims.get(self.claim_tenant)
+            roles = claims.get(self.claim_roles, [])
+            if not isinstance(tenant, str) or tenant not in self.config.rag_keys:
+                raise ValueError("Unconfigured tenant")
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+                raise ValueError("Invalid roles")
+            scope = claims.get("scope")
+            if scope is not None and not isinstance(scope, str):
+                raise ValueError("Invalid scope")
+            namespaces = claims.get("memory_namespaces")
+            if namespaces is not None and (
+                not isinstance(namespaces, list) or not all(isinstance(x, str) for x in namespaces)
+            ):
+                raise ValueError("Invalid namespace attributes")
+            return self._principal(tenant, claims["sub"], set(roles),
+                                   set(scope.split()) if scope is not None else None,
+                                   {"memory_namespaces": namespaces, "identity": "oidc"})
+        except (jwt.PyJWTError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(401, "Invalid identity token") from exc
+
     def authenticate(self, authorization: str | None) -> Principal:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(401, "Bearer token required")
@@ -169,32 +203,7 @@ class Authenticator:
             if hmac.compare_digest(token.encode(), key.encode()):
                 return self._principal(tenant, "mcp-admin:" + hashlib.sha256(key.encode()).hexdigest()[:16], {"mcp_admin"})
         if self.jwks is not None:
-            try:
-                header = jwt.get_unverified_header(token)
-                if header.get("alg") not in self.algorithms:
-                    raise ValueError("Disallowed signing algorithm")
-                key = self.jwks.get_signing_key_from_jwt(token).key
-                claims = jwt.decode(token, key, algorithms=list(self.algorithms), issuer=self.issuer,
-                                    audience=self.audience, options={"require": ["exp", "iat", "sub", "iss", "aud"]})
-                tenant = claims.get(self.claim_tenant)
-                roles = claims.get(self.claim_roles, [])
-                if not isinstance(tenant, str) or tenant not in self.config.rag_keys:
-                    raise ValueError("Unconfigured tenant")
-                if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
-                    raise ValueError("Invalid roles")
-                scope = claims.get("scope")
-                if scope is not None and not isinstance(scope, str):
-                    raise ValueError("Invalid scope")
-                namespaces = claims.get("memory_namespaces")
-                if namespaces is not None and (
-                    not isinstance(namespaces, list) or not all(isinstance(x, str) for x in namespaces)
-                ):
-                    raise ValueError("Invalid namespace attributes")
-                return self._principal(tenant, claims["sub"], set(roles),
-                                       set(scope.split()) if scope is not None else None,
-                                       {"memory_namespaces": namespaces, "identity": "oidc"})
-            except (jwt.PyJWTError, ValueError, KeyError, TypeError) as exc:
-                raise HTTPException(401, "Invalid identity token") from exc
+            return self._authenticate_jwt(token)
         raise HTTPException(401, "Invalid credential")
 
     def require(self, principal: Principal, action: str, resource: dict | None = None) -> None:

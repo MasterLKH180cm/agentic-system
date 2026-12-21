@@ -18,6 +18,37 @@ class BodyLimitMiddleware:
         self.max_body_bytes = max_body_bytes
         self.timeout_seconds = timeout_seconds
 
+    async def _read_body(self, scope: Scope, send: Send, receive: Receive, declared_length: int | None) -> bytes | None:
+        body = bytearray()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timeout_seconds
+        while True:
+            remaining = deadline - loop.time()
+            try:
+                if remaining <= 0:
+                    raise TimeoutError
+                message = await asyncio.wait_for(receive(), timeout=remaining)
+            except TimeoutError:
+                await self._reject(scope, send, 408, "Request body receive timeout")
+                return None
+            if message["type"] == "http.disconnect":
+                return None
+            if message["type"] != "http.request":
+                await self._reject(scope, send, 400, "Invalid request body")
+                return None
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self.max_body_bytes:
+                await self._reject(scope, send, 413, "Request body exceeds limit")
+                return None
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        if declared_length is not None and len(body) != declared_length:
+            await self._reject(scope, send, 400, "Content-Length does not match body")
+            return None
+        return bytes(body)
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
@@ -43,37 +74,9 @@ class BodyLimitMiddleware:
                 return
             declared_length = length
 
-        body = bytearray()
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.timeout_seconds
-        while True:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                await self._reject(scope, send, 408, "Request body receive timeout")
-                return
-            try:
-                message = await asyncio.wait_for(receive(), timeout=remaining)
-            except TimeoutError:
-                await self._reject(scope, send, 408, "Request body receive timeout")
-                return
-            if message["type"] == "http.disconnect":
-                return
-            if message["type"] != "http.request":
-                await self._reject(scope, send, 400, "Invalid request body")
-                return
-            chunk = message.get("body", b"")
-            if len(body) + len(chunk) > self.max_body_bytes:
-                await self._reject(scope, send, 413, "Request body exceeds limit")
-                return
-            body.extend(chunk)
-            if not message.get("more_body", False):
-                break
-
-        if declared_length is not None and len(body) != declared_length:
-            await self._reject(scope, send, 400, "Content-Length does not match body")
+        buffered = await self._read_body(scope, send, receive, declared_length)
+        if buffered is None:
             return
-        buffered = bytes(body)
-        del body
         delivered = False
 
         async def replay_receive():

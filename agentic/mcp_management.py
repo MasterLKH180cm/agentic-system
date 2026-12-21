@@ -145,6 +145,26 @@ class MCPTarget(StrictModel):
     url: str | None = Field(default=None, max_length=2048)
     headers_env: dict[str, str] = Field(default_factory=dict, max_length=16)
 
+    def _validate_headers(self):
+        forbidden = {"host", "cookie", "connection", "content-length", "content-type", "accept",
+                     "accept-encoding", "transfer-encoding"}
+        for header, reference in self.headers_env.items():
+            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", header)
+                    or header.lower() in forbidden or header.lower().startswith(("mcp-", "proxy-"))
+                    or not ENV_NAME.fullmatch(reference)):
+                raise ValueError("Invalid credential header reference")
+        if len({name.lower() for name in self.headers_env}) != len(self.headers_env):
+            raise ValueError("Duplicate credential header")
+
+    def _validate_transport(self):
+        if self.transport == "stdio":
+            if not self.command or not Path(self.command).is_absolute() or self.url or self.headers_env:
+                raise ValueError("Stdio requires an absolute executable and no HTTP settings")
+            if self.cwd and not Path(self.cwd).is_absolute():
+                raise ValueError("Stdio working directory must be absolute")
+        elif not self.url or self.command or self.args or self.cwd or self.env or self.env_refs:
+            raise ValueError("HTTP requires a fixed URL and no process settings")
+
     @model_validator(mode="after")
     def validate_target(self):
         if len(self.allowed_tenants) != len(set(self.allowed_tenants)) or any(
@@ -163,22 +183,8 @@ class MCPTarget(StrictModel):
             raise ValueError("Conflicting environment mappings")
         if any(not ENV_NAME.fullmatch(k) or not ENV_NAME.fullmatch(v) for k, v in self.env_refs.items()):
             raise ValueError("Invalid environment reference")
-        forbidden = {"host", "cookie", "connection", "content-length", "content-type", "accept",
-                     "accept-encoding", "transfer-encoding"}
-        for header, reference in self.headers_env.items():
-            if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", header)
-                    or header.lower() in forbidden or header.lower().startswith(("mcp-", "proxy-"))
-                    or not ENV_NAME.fullmatch(reference)):
-                raise ValueError("Invalid credential header reference")
-        if len({name.lower() for name in self.headers_env}) != len(self.headers_env):
-            raise ValueError("Duplicate credential header")
-        if self.transport == "stdio":
-            if not self.command or not Path(self.command).is_absolute() or self.url or self.headers_env:
-                raise ValueError("Stdio requires an absolute executable and no HTTP settings")
-            if self.cwd and not Path(self.cwd).is_absolute():
-                raise ValueError("Stdio working directory must be absolute")
-        elif not self.url or self.command or self.args or self.cwd or self.env or self.env_refs:
-            raise ValueError("HTTP requires a fixed URL and no process settings")
+        self._validate_headers()
+        self._validate_transport()
         return self
 
     def fingerprint(self) -> str:
@@ -278,6 +284,42 @@ cache remembers only successful schema validation, never permissions or data.
     return json.loads(canonical)
 
 
+def _validate_reference(node, refs, schema, visit):
+    ref = node["$ref"]
+    if (not isinstance(ref, str) or not ref.startswith("#/$defs/") or ref in refs
+            or "%" in ref or re.search(r"~(?:[^01]|$)", ref)):
+        raise MCPContractError("MCP schema references must be acyclic local definitions")
+    target = schema
+    try:
+        for part in ref[2:].split("/"):
+            target = target[part.replace("~1", "/").replace("~0", "~")]
+    except (KeyError, TypeError):
+        raise MCPContractError("Invalid local MCP schema reference") from None
+    if not isinstance(target, (dict, bool)):
+        raise MCPContractError("Local MCP references must identify a schema")
+    visit(target, refs | {ref})
+
+
+def _check_schema_keywords(node):
+    if any(key in node for key in ("pattern", "patternProperties", "$dynamicRef", "$recursiveRef",
+                                   "$id", "$anchor", "$dynamicAnchor")):
+        raise MCPContractError("MCP schema contains an unsupported validation keyword")
+    if "$schema" in node and node["$schema"] != "https://json-schema.org/draft/2020-12/schema":
+        raise MCPContractError("MCP schemas must use the supported JSON Schema dialect")
+
+
+def _visit_children(node, schema_maps, visit, refs, schema_arrays, schema_values):
+    for key, child in node.items():
+        if key in schema_maps and isinstance(child, dict):
+            for subschema in child.values():
+                visit(subschema, refs)
+        elif key in schema_arrays and isinstance(child, list):
+            for subschema in child:
+                visit(subschema, refs)
+        elif key in schema_values:
+            visit(child, refs)
+
+
 @lru_cache(maxsize=MAX_SCHEMA_CACHE_ENTRIES)
 def _checked_schema(canonical: str) -> None:
     schema = json.loads(canonical)
@@ -294,34 +336,10 @@ def _checked_schema(canonical: str) -> None:
         if visits[0] < 0:
             raise MCPContractError("MCP schema reference expansion exceeds limits")
         if isinstance(node, dict):
-            if any(key in node for key in ("pattern", "patternProperties", "$dynamicRef", "$recursiveRef",
-                                           "$id", "$anchor", "$dynamicAnchor")):
-                raise MCPContractError("MCP schema contains an unsupported validation keyword")
-            if "$schema" in node and node["$schema"] != "https://json-schema.org/draft/2020-12/schema":
-                raise MCPContractError("MCP schemas must use the supported JSON Schema dialect")
+            _check_schema_keywords(node)
             if "$ref" in node:
-                ref = node["$ref"]
-                if (not isinstance(ref, str) or not ref.startswith("#/$defs/") or ref in refs
-                        or "%" in ref or re.search(r"~(?:[^01]|$)", ref)):
-                    raise MCPContractError("MCP schema references must be acyclic local definitions")
-                target = schema
-                try:
-                    for part in ref[2:].split("/"):
-                        target = target[part.replace("~1", "/").replace("~0", "~")]
-                except (KeyError, TypeError):
-                    raise MCPContractError("Invalid local MCP schema reference") from None
-                if not isinstance(target, (dict, bool)):
-                    raise MCPContractError("Local MCP references must identify a schema")
-                visit(target, refs | {ref})
-            for key, child in node.items():
-                if key in schema_maps and isinstance(child, dict):
-                    for subschema in child.values():
-                        visit(subschema, refs)
-                elif key in schema_arrays and isinstance(child, list):
-                    for subschema in child:
-                        visit(subschema, refs)
-                elif key in schema_values:
-                    visit(child, refs)
+                _validate_reference(node, refs, schema, visit)
+            _visit_children(node, schema_maps, visit, refs, schema_arrays, schema_values)
 
     visit(schema)
     try:

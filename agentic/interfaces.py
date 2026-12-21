@@ -42,23 +42,41 @@ def dashboard_html(config):
     return html
 
 
-def install_interfaces(app, store, submit_callback, authenticator, config=None):
-    config = config or authenticator.config
-    features = config.features
-    hooks = json.loads(os.getenv("AGENT_WEBHOOKS_JSON", "{}")) if features.enabled("webhooks") else {}
-    if not isinstance(hooks, dict):
-        raise ValueError("AGENT_WEBHOOKS_JSON must be an object")
-    for name, hook_config in hooks.items():
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", name) or not isinstance(hook_config, dict):
-            raise ValueError("Invalid webhook identity")
-        if hook_config.get("tenant") not in authenticator.config.rag_keys or len(hook_config.get("secret", "")) < 24:
-            raise ValueError("Webhooks require a configured tenant and strong secret")
-    if features.enabled("webhooks"):
-        with store.connect() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS hook_receipts ("
-                       "hook_id TEXT NOT NULL, digest TEXT NOT NULL, expires_at DOUBLE PRECISION NOT NULL, "
-                       "PRIMARY KEY(hook_id,digest))")
+def _event_cursor(last_event_id, after):
+    if last_event_id is not None:
+        if (not last_event_id.isascii() or not last_event_id.isdigit()
+                or len(last_event_id) > 19 or int(last_event_id) > 2**63 - 1):
+            raise HTTPException(400, "Invalid event cursor")
+        after = max(after, int(last_event_id))
+    return after
 
+
+async def _verify_hook(request, hooks, authenticator):
+    identity = request.headers.get("x-agent-hook", "")
+    timestamp = request.headers.get("x-agent-timestamp", "")
+    signature = request.headers.get("x-agent-signature", "")
+    hook = hooks.get(identity)
+    if hook is None or re.fullmatch(r"[0-9]{1,12}", timestamp) is None:
+        raise HTTPException(401, "Invalid webhook authentication")
+    if abs(time.time() - int(timestamp)) > 300:
+        raise HTTPException(401, "Expired webhook timestamp")
+    if re.fullmatch(r"sha256=[0-9a-f]{64}", signature) is None:
+        raise HTTPException(401, "Invalid webhook signature")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 128_000:
+            raise HTTPException(413, "Webhook body exceeds limit")
+    digest = hmac.new(hook["secret"].encode(), timestamp.encode() + b"." + body,
+                      hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, "sha256=" + digest):
+        raise HTTPException(401, "Invalid webhook signature")
+    if not await run_sync(authenticator.limiter.take, "hook:" + identity):
+        raise HTTPException(429, "Webhook rate exceeded")
+    return identity, digest, body, hook
+
+
+def _mount_dashboard(app, features, config):
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def dashboard():
         if not features.enabled("ui"):
@@ -76,6 +94,8 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         })
 
+
+def _mount_stream(app, authenticator, features, store):
     @app.get("/workflows/{run_id}/events/stream")
     async def stream_events(
         run_id: str, request: Request,
@@ -84,11 +104,7 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
         last_event_id: str | None = Header(default=None),
     ):
         features.require("sse")
-        if last_event_id is not None:
-            if (not last_event_id.isascii() or not last_event_id.isdigit()
-                    or len(last_event_id) > 19 or int(last_event_id) > 2**63 - 1):
-                raise HTTPException(400, "Invalid event cursor")
-            after = max(after, int(last_event_id))
+        after = _event_cursor(last_event_id, after)
         run = await run_sync(store.get, tenant, run_id)
         if run is None:
             raise HTTPException(404, "Workflow not found")
@@ -130,30 +146,12 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
             "Cache-Control": "no-store", "X-Accel-Buffering": "no",
         })
 
+
+def _mount_webhook(app, hooks, features, authenticator, store, submit_callback):
     @app.post("/hooks/workflows", status_code=202)
     async def receive_hook(request: Request):
         features.require("webhooks")
-        identity = request.headers.get("x-agent-hook", "")
-        timestamp = request.headers.get("x-agent-timestamp", "")
-        signature = request.headers.get("x-agent-signature", "")
-        hook = hooks.get(identity)
-        if hook is None or re.fullmatch(r"[0-9]{1,12}", timestamp) is None:
-            raise HTTPException(401, "Invalid webhook authentication")
-        if abs(time.time() - int(timestamp)) > 300:
-            raise HTTPException(401, "Expired webhook timestamp")
-        if re.fullmatch(r"sha256=[0-9a-f]{64}", signature) is None:
-            raise HTTPException(401, "Invalid webhook signature")
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > 128_000:
-                raise HTTPException(413, "Webhook body exceeds limit")
-        digest = hmac.new(hook["secret"].encode(), timestamp.encode() + b"." + body,
-                          hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(signature, "sha256=" + digest):
-            raise HTTPException(401, "Invalid webhook signature")
-        if not await run_sync(authenticator.limiter.take, "hook:" + identity):
-            raise HTTPException(429, "Webhook rate exceeded")
+        identity, digest, body, hook = await _verify_hook(request, hooks, authenticator)
 
         def check_receipt():
             with store.connect() as db:
@@ -184,3 +182,25 @@ def install_interfaces(app, store, submit_callback, authenticator, config=None):
         if not accepted:
             raise HTTPException(409, "Webhook already received")
         return result
+
+
+def install_interfaces(app, store, submit_callback, authenticator, config=None):
+    config = config or authenticator.config
+    features = config.features
+    hooks = json.loads(os.getenv("AGENT_WEBHOOKS_JSON", "{}")) if features.enabled("webhooks") else {}
+    if not isinstance(hooks, dict):
+        raise ValueError("AGENT_WEBHOOKS_JSON must be an object")
+    for name, hook_config in hooks.items():
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", name) or not isinstance(hook_config, dict):
+            raise ValueError("Invalid webhook identity")
+        if hook_config.get("tenant") not in authenticator.config.rag_keys or len(hook_config.get("secret", "")) < 24:
+            raise ValueError("Webhooks require a configured tenant and strong secret")
+    if features.enabled("webhooks"):
+        with store.connect() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS hook_receipts ("
+                       "hook_id TEXT NOT NULL, digest TEXT NOT NULL, expires_at DOUBLE PRECISION NOT NULL, "
+                       "PRIMARY KEY(hook_id,digest))")
+
+    _mount_dashboard(app, features, config)
+    _mount_stream(app, authenticator, features, store)
+    _mount_webhook(app, hooks, features, authenticator, store, submit_callback)

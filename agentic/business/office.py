@@ -91,7 +91,7 @@ def meeting_minutes(meeting: Label, meeting_date: Day,
 def draft_correspondence(recipient: Label, subject: Label, paragraphs: Notes, sender: Label,
                          language: Literal["en", "zh-TW"]) -> dict[str, Any]:
     """Format supplied paragraphs as an English or Traditional Chinese letter draft for review."""
-    greeting = f"{recipient} 您好，" if language == "zh-TW" else f"Dear {recipient},"
+    greeting = f"{recipient} 您好\N{FULLWIDTH COMMA}" if language == "zh-TW" else f"Dear {recipient},"
     closing = "敬上" if language == "zh-TW" else "Regards,"
     signature = f"{sender} {closing}" if language == "zh-TW" else f"{closing}\n{sender}"
     return {"subject": subject, "body": "\n\n".join((greeting, *paragraphs, signature)), "state": "draft"}

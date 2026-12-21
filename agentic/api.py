@@ -28,13 +28,7 @@ from agentic.tools import Tools
 MemoryName = Annotated[str, Path(pattern=NAME_PATTERN)]
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    config = settings or Settings.from_env()
-    docs = config.features.enabled("api_docs")
-    app = FastAPI(title="Agentic Workflow System", version="0.5.0",
-                  docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
-                  openapi_url="/openapi.json" if docs else None)
-
+def _install_error_handlers(app):
     @app.exception_handler(FeatureDisabled)
     async def disabled_feature(request: Request, exc: FeatureDisabled):
         return JSONResponse(status_code=403, content={"detail": exc.detail()})
@@ -55,85 +49,93 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "msg": safe_text(error["msg"])} for error in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": details})
 
-    store = Store(config.db_path, lease_seconds=config.lease_seconds, max_attempts=config.max_attempts,
-                  step_timeout_seconds=config.step_timeout_seconds,
-                  interactive_reserved_slots=config.interactive_reserved_slots, interactive_burst=config.interactive_burst)
-    auth = Authenticator(config)
-    model = ModelGateway(config, store)
-    tools = Tools(config, model, store)
-    control = ControlPlane(store, config)
-    memory = Memory(store, config.features)
-    mcp_manager = MCPManager(store, config.mcp)
-    app.state.store = store
-    app.state.authenticator = auth
-    app.state.control = control
-    app.state.model = model
-    app.state.tools = tools
-    app.state.mcp_manager = mcp_manager
-    install_telemetry(app, allowed=config.features.enabled("telemetry"))
 
+async def _resolve_catalog(tenant, payload, config, store, principal, mcp_manager):
+    # Explicit plans that never call MCP must remain independent of the
+    # tenant's external catalog (including catalog size/availability).
+    # Pin a saved workflow's selected immutable version before inspecting
+    # it, so a concurrent newer version cannot change the decision.
+    resolved_payload = payload
+    needs_mcp = payload.runtime_mode == "agent_loop" or config.provider != "offline"
+    if payload.team:
+        needs_mcp = False
+    elif payload.steps is not None:
+        needs_mcp = any(step.tool == "mcp.call" for step in payload.steps)
+    elif payload.workflow_id:
+        definition = await run_sync(store.definition, tenant, "workflows", payload.workflow_id,
+                                    payload.workflow_version)
+        if definition is None:
+            raise LookupError("Workflow definition not found")
+        resolved_payload = payload.model_copy(update={"workflow_version": definition["version"]})
+        needs_mcp = any(step.get("tool") == "mcp.call" for step in definition["steps"])
+    mcp_snapshot = []
+    if (needs_mcp and principal is not None and "mcp:use" in principal.scopes
+            and config.features.enabled("mcp_client")):
+        mcp_snapshot = await run_sync(mcp_manager.snapshot, tenant, principal.subject)
+    return resolved_payload, mcp_snapshot
+
+
+def _restrict_submission(principal, specification, auth, tenant, payload, control, compiled, config):
+    if principal is not None:
+        specification["requester_subject"] = principal.subject
+        auth.require(principal, "workflow:write", {"tenant": tenant, "namespace": specification["memory_namespace"]})
+        restricted_namespaces = principal.attributes.get("memory_namespaces")
+        if restricted_namespaces is not None:
+            specification["allowed_namespaces"] = sorted(
+                set(specification["allowed_namespaces"]) & set(restricted_namespaces)
+            )
+        if "memory:read" not in principal.scopes:
+            specification["allowed_tools"] = [t for t in specification["allowed_tools"] if t != "memory.search"]
+        if payload.steps or payload.workflow_id:
+            control.validate_steps(compiled.steps, specification, features=config.features,
+                                   online=config.provider != "offline")
+
+
+def _apply_lineage(fork, specification):
+    reused = None
+    if fork:
+        lineage, reused, previous = fork
+        for key in ("rag_admission_policy", "rag_admission_profile_ids"):
+            if previous.get(key) != specification.get(key):
+                raise PermissionError("Evidence policy changed since checkpoint")
+        specification["fork"] = lineage
+    return reused
+
+
+def _replay_guard(principal, store, tenant, auth, app):
+    async def replay(result):
+        if principal is not None:
+            original = await run_sync(store.get, tenant, result["id"])
+            if original is None:
+                raise LookupError("Workflow not found")
+            auth.require(principal, "workflow:write", {
+                "tenant": tenant, "namespace": original["specification"].get("memory_namespace", "default"),
+            })
+        app.state.telemetry.queue_admission("duplicate")
+        return result
+    return replay
+
+
+def _attach_trace(app, specification):
+    parent = trace_headers(app.state.telemetry.enabled).get("traceparent")
+    if parent:
+        specification["_traceparent"] = parent
+
+
+def _submission_handler(store, auth, app, control, config, mcp_manager):
     async def submit_workflow(payload: WorkflowIn, tenant: str, *, principal=None, fork=None) -> dict:
-        async def replay(result):
-            if principal is not None:
-                original = await run_sync(store.get, tenant, result["id"])
-                if original is None:
-                    raise LookupError("Workflow not found")
-                auth.require(principal, "workflow:write", {
-                    "tenant": tenant, "namespace": original["specification"].get("memory_namespace", "default"),
-                })
-            app.state.telemetry.queue_admission("duplicate")
-            return result
+        replay = _replay_guard(principal, store, tenant, auth, app)
 
         try:
             control.validate_submission_features(payload)
             duplicate = await run_sync(store.duplicate, tenant, payload)
             if duplicate:
                 return await replay(duplicate)
-            # Explicit plans that never call MCP must remain independent of the
-            # tenant's external catalog (including catalog size/availability).
-            # Pin a saved workflow's selected immutable version before inspecting
-            # it, so a concurrent newer version cannot change the decision.
-            resolved_payload = payload
-            needs_mcp = payload.runtime_mode == "agent_loop" or config.provider != "offline"
-            if payload.team:
-                needs_mcp = False
-            elif payload.steps is not None:
-                needs_mcp = any(step.tool == "mcp.call" for step in payload.steps)
-            elif payload.workflow_id:
-                definition = await run_sync(store.definition, tenant, "workflows", payload.workflow_id,
-                                            payload.workflow_version)
-                if definition is None:
-                    raise LookupError("Workflow definition not found")
-                resolved_payload = payload.model_copy(update={"workflow_version": definition["version"]})
-                needs_mcp = any(step.get("tool") == "mcp.call" for step in definition["steps"])
-            mcp_snapshot = []
-            if (needs_mcp and principal is not None and "mcp:use" in principal.scopes
-                    and config.features.enabled("mcp_client")):
-                mcp_snapshot = await run_sync(mcp_manager.snapshot, tenant, principal.subject)
+            resolved_payload, mcp_snapshot = await _resolve_catalog(tenant, payload, config, store, principal, mcp_manager)
             compiled, specification = await run_sync(control.resolve, tenant, resolved_payload, mcp_snapshot=mcp_snapshot)
-            if principal is not None:
-                specification["requester_subject"] = principal.subject
-                auth.require(principal, "workflow:write", {"tenant": tenant, "namespace": specification["memory_namespace"]})
-                restricted_namespaces = principal.attributes.get("memory_namespaces")
-                if restricted_namespaces is not None:
-                    specification["allowed_namespaces"] = sorted(
-                        set(specification["allowed_namespaces"]) & set(restricted_namespaces)
-                    )
-                if "memory:read" not in principal.scopes:
-                    specification["allowed_tools"] = [t for t in specification["allowed_tools"] if t != "memory.search"]
-                if payload.steps or payload.workflow_id:
-                    control.validate_steps(compiled.steps, specification, features=config.features,
-                                           online=config.provider != "offline")
-            reused = None
-            if fork:
-                lineage, reused, previous = fork
-                for key in ("rag_admission_policy", "rag_admission_profile_ids"):
-                    if previous.get(key) != specification.get(key):
-                        raise PermissionError("Evidence policy changed since checkpoint")
-                specification["fork"] = lineage
-            parent = trace_headers(app.state.telemetry.enabled).get("traceparent")
-            if parent:
-                specification["_traceparent"] = parent
+            _restrict_submission(principal, specification, auth, tenant, payload, control, compiled, config)
+            reused = _apply_lineage(fork, specification)
+            _attach_trace(app, specification)
             result = await run_sync(
                 store.submit, tenant, compiled, specification=specification, reused=reused,
                 request_hash=store.fingerprint(payload), max_queued_runs=config.max_queued_runs,
@@ -155,20 +157,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             code = 409 if "Idempotency" in str(exc) else 422
             raise HTTPException(code, str(exc)) from exc
+    return submit_workflow
 
-    app.state.submit_workflow = submit_workflow
 
-    def authorized_run(request: Request, tenant: str, run_id: str, action: str = "workflow:read", missing: int = 404,
-                       *, include_queue: bool = False):
-        value = store.get(tenant, run_id)
-        if value is None:
-            raise HTTPException(missing, "Workflow not found")
-        principal = auth.authenticate(request.headers.get("authorization"))
-        auth.require(principal, action, {"tenant": tenant, "namespace": value["specification"].get("memory_namespace", "default")})
-        if include_queue:
-            value["queue"] = queue_summary(value, can_write="workflow:write" in principal.scopes)
-        return value
-
+def _mount_capabilities(app, auth, config, tools):
     @app.get("/live")
     def live() -> dict:
         return {"status": "ok"}
@@ -194,6 +186,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "approval_required": ["artifact.publish"], "definitions": tools.describe(),
                 "sandbox": {"available": False, "reason": "No arbitrary-code execution adapter configured"}}
 
+
+def _mount_submission(app, auth, submit_workflow, authorized_run):
     @app.post("/workflows", status_code=status.HTTP_202_ACCEPTED)
     async def submit(
         payload: WorkflowIn, request: Request, response: Response,
@@ -218,6 +212,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["Location"] = f"/workflows/{result['id']}"
         return result
 
+
+def _mount_run_views(app, auth, store, authorized_run):
     @app.get("/workflows")
     def workflows(request: Request, tenant: str = Depends(auth.tenant_dependency("workflow:read"))) -> list[dict]:
         result = []
@@ -245,6 +241,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorized_run(request, tenant, run_id)
         return store.events(tenant, run_id, after)
 
+
+def _mount_run_controls(app, auth, authorized_run, config, store):
     @app.post("/workflows/{run_id}/approve/{step_id}")
     def approve(
         run_id: str, step_id: str, payload: ApprovalIn, request: Request,
@@ -274,6 +272,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "Workflow cannot be cancelled")
         return {"run_id": run_id, "cancelled": True}
 
+
+def _mount_registration(app, auth, control):
     @app.post("/registry/{kind}", status_code=201)
     def register(kind: str, payload: dict, tenant: str = Depends(auth.tenant_dependency("registry:write"))) -> dict:
         try:
@@ -289,6 +289,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+
+def _mount_registry(app, auth, config, store):
     @app.get("/registry/{kind}")
     def definitions(kind: str, tenant: str = Depends(auth.tenant_dependency("registry:read"))) -> list[dict]:
         config.features.require("registry")
@@ -307,6 +309,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Definition not found")
         return item
 
+
+def _mount_memory(config, memory, control, app, auth, store):
     def namespace_allowed(tenant: str, namespace: str) -> None:
         config.features.require("memory")
         if namespace not in control.server_policy(tenant).allowed_namespaces:
@@ -353,6 +357,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Memory not found")
         return {"deleted": True}
 
+
+def _mount_usage_and_artifacts(app, auth, authorized_run, store, config, tools):
     @app.get("/usage")
     def usage(
         request: Request, run_id: str | None = None, tenant: str = Depends(auth.tenant_dependency("usage:read")),
@@ -387,6 +393,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Artifact not found")
         return item
 
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings or Settings.from_env()
+    docs = config.features.enabled("api_docs")
+    app = FastAPI(title="Agentic Workflow System", version="0.5.0",
+                  docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None)
+
+    _install_error_handlers(app)
+    store = Store(config.db_path, lease_seconds=config.lease_seconds, max_attempts=config.max_attempts,
+                  step_timeout_seconds=config.step_timeout_seconds,
+                  interactive_reserved_slots=config.interactive_reserved_slots, interactive_burst=config.interactive_burst)
+    auth = Authenticator(config)
+    model = ModelGateway(config, store)
+    tools = Tools(config, model, store)
+    control = ControlPlane(store, config)
+    memory = Memory(store, config.features)
+    mcp_manager = MCPManager(store, config.mcp)
+    app.state.store = store
+    app.state.authenticator = auth
+    app.state.control = control
+    app.state.model = model
+    app.state.tools = tools
+    app.state.mcp_manager = mcp_manager
+    install_telemetry(app, allowed=config.features.enabled("telemetry"))
+
+    submit_workflow = _submission_handler(store, auth, app, control, config, mcp_manager)
+
+    app.state.submit_workflow = submit_workflow
+
+    def authorized_run(request: Request, tenant: str, run_id: str, action: str = "workflow:read", missing: int = 404,
+                       *, include_queue: bool = False):
+        value = store.get(tenant, run_id)
+        if value is None:
+            raise HTTPException(missing, "Workflow not found")
+        principal = auth.authenticate(request.headers.get("authorization"))
+        auth.require(principal, action, {"tenant": tenant, "namespace": value["specification"].get("memory_namespace", "default")})
+        if include_queue:
+            value["queue"] = queue_summary(value, can_write="workflow:write" in principal.scopes)
+        return value
+
+    _mount_capabilities(app, auth, config, tools)
+    _mount_submission(app, auth, submit_workflow, authorized_run)
+    _mount_run_views(app, auth, store, authorized_run)
+    _mount_run_controls(app, auth, authorized_run, config, store)
+    _mount_registration(app, auth, control)
+    _mount_registry(app, auth, config, store)
+    _mount_memory(config, memory, control, app, auth, store)
+    _mount_usage_and_artifacts(app, auth, authorized_run, store, config, tools)
     install_mcp_api(app, config=config, store=store, auth=auth, manager=mcp_manager)
     install_interfaces(app, store, submit_workflow, auth, config)
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=512_000)
