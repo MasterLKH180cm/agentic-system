@@ -77,6 +77,14 @@ python tests/e2e_trace.py
 python tests/e2e_v02.py
 ```
 
+CI keeps the existing RAGs revision `ceb6284` for historical workflows.
+That revision confirms the exact requested snapshot and the validity window
+of each citation. The trace receiver is based on a different release line
+and does not yet include that contract. Keep historical traffic on the
+compatible version until the two changes are combined. Run
+`python tests/e2e_trace.py --rag-root external/trace-receiver` to select that
+receiver without changing the installed historical fixture.
+
 The trace test starts disposable HTTP APIs, a worker, proxy and OTLP receiver.
 It checks exact parent IDs, duplicate handling, both wire formats and
 redaction. The lifecycle test also exercises approval and MCP flows.

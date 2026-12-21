@@ -1,7 +1,9 @@
 """Verify the actual queue and OTLP wire formats against a sibling RAGs checkout."""
+import argparse
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import threading
 
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
@@ -54,10 +56,13 @@ def spans(packets):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rag-root", type=Path, default=ROOT.parent / "RAGs")
+    checkout = parser.parse_args().rag_root.resolve()
+    require((checkout / "rags/monitoring.py").is_file(), "Missing RAGs trace receiver checkout")
     trace, root = "a" * 32, "b" * 16
     with receiver() as (url, packets):
-        checkout = ROOT / "external/RAGs"
-        with Services(rag_root=checkout if checkout.is_dir() else ROOT.parent / "RAGs", rag_env={
+        with Services(rag_root=checkout, rag_env={
             "RAGS_OTEL_ENABLED": "true", "RAGS_OTEL_ENDPOINT": url,
             "RAGS_OTEL_ALLOW_INSECURE": "true", "RAGS_OTEL_TRUST_TRACEPARENT": "true",
         }, agent_env={"AGENT_TELEMETRY_ENABLED": "1", "OTEL_EXPORTER_OTLP_ENDPOINT": url}) as services:

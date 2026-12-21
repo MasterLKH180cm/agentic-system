@@ -126,8 +126,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: MasterLKH180cm/RAGs
-          ref: 6a6e68b323e4afef331318bb06eb9f63d7c15eaf # authenticated W3C parent propagation
+          ref: ceb6284aa899a0861a58b06882aad3008236fc6b # tested knowledge plane, MCP bridge and model runtimes
           path: external/RAGs
+      - name: Checkout the trace receiver separately from the historical-query fixture
+        uses: actions/checkout@v4
+        with:
+          repository: MasterLKH180cm/RAGs
+          ref: 6a6e68b323e4afef331318bb06eb9f63d7c15eaf # authenticated W3C parent propagation
+          path: external/trace-receiver
       - uses: actions/setup-python@v5
         with:
           python-version-file: .python-version
@@ -193,7 +199,7 @@ jobs:
           path: reports/testing/
           if-no-files-found: error
       - name: Verify API to worker to RAG trace continuity and redaction
-        run: python tests/e2e_trace.py
+        run: python tests/e2e_trace.py --rag-root external/trace-receiver
       - name: v0.2 lifecycle, bounded runtime, approvals, artifacts and MCP
         run: python tests/e2e_v02.py
       - name: v0.3 evidence decisions, terminal outcomes and MCP
