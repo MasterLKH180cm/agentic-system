@@ -166,7 +166,8 @@ def _validate_plan(response, goal, specification, allowed, loop, permissions):
         if not 1 <= len(parsed["steps"]) <= 8:
             raise ValueError("Planner must create 1 to 8 steps")
         data = WorkflowIn(goal=goal, steps=[Step.model_validate(s) for s in parsed["steps"]])
-        assert data.steps is not None
+        if data.steps is None:
+            raise ValueError("An executable workflow requires resolved steps")
         if any(step.tool == "rag.search" and step.args.get("as_of") is not None for step in data.steps):
             raise ValueError("Historical search requires a caller-supplied step")
         ControlPlane.validate_steps(data.steps, specification or {"allowed_tools": sorted(allowed)},

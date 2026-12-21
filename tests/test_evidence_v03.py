@@ -600,3 +600,22 @@ def test_nested_refusal_blocks_duplicate_evidence_in_either_order(reverse):
     assert bundle.quarantined_ids == {"c1"}
     assert set(bundle.sources) == {"c2"}
     assert "c1" not in bundle.admissions
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [
+    {"answer": "unexpected"}, {"question": "different"}, {"mode_used": "agentic"},
+    {"admission": None}, {"citations": {}}, {"mode_requested": "dense"},
+])
+def test_integrated_response_cannot_replace_request_or_skip_evidence(change):
+    from agentic.tools import Tools
+
+    payload = {"question": "policy", "mode": "hybrid"}
+    data = {"answer": None, "question": "policy", "mode_used": "hybrid", "mode_requested": "hybrid",
+            "admission": {}, "citations": [], "outcome": "insufficient_evidence"}
+    headers = {"X-RAG-Evidence-Contract": "2"}
+    Tools._check_evidence_contract(headers, data, payload)
+    with pytest.raises(ValueError, match="evidence request"):
+        Tools._check_evidence_contract(headers, {**data, **change}, payload)
+    with pytest.raises(ValueError, match="Incompatible"):
+        Tools._check_evidence_contract({}, data, payload)

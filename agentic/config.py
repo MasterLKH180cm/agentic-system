@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from agentic.features import Features
 from agentic.mcp_management import MCPSettings
 
+LEGACY_OUTPUT_LIMIT = "max_tokens"
 INKLING_MODEL = "thinkingmachines/Inkling-2-Mini"
 INKLING_BASE_URL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
 INKLING_LOCAL_BASE_URL = "http://127.0.0.1:8080/v1"
@@ -145,7 +146,7 @@ class ModelRoute:
         self._validate_capabilities()
         self._validate_route_auth()
         if self.output_token_parameter is not None and (
-            self.provider != "openai" or self.output_token_parameter not in ("max_tokens", "max_completion_tokens")
+            self.provider != "openai" or self.output_token_parameter not in (LEGACY_OUTPUT_LIMIT, "max_completion_tokens")
         ):
             raise ValueError("Invalid OpenAI-compatible output_token_parameter")
 
@@ -166,11 +167,11 @@ def _expand_preset(entry: dict):
             "base_url": "http://127.0.0.1:18080/v1" if local_qwen else "http://127.0.0.1:30000/v1",
             "supports_json_schema": local_qwen,
             "purposes": ["synthesis"],
-            "output_token_parameter": "max_tokens",
+            "output_token_parameter": LEGACY_OUTPUT_LIMIT,
             **entry,
         }
         if (entry["purposes"] != ["synthesis"] or entry["supports_json_schema"] is not local_qwen
-                or entry.get("reasoning_effort") is not None or entry["output_token_parameter"] != "max_tokens"
+                or entry.get("reasoning_effort") is not None or entry["output_token_parameter"] != LEGACY_OUTPUT_LIMIT
                 or not entry["model"] or not entry["base_url"]):
             raise ValueError("Invalid synthesis preset capabilities or token settings")
         if isinstance(entry["base_url"], str) and not entry["base_url"].startswith("https://"):
@@ -255,7 +256,7 @@ def model_routes(
         if not isinstance(name, str) or not name or len(name) > 80:
             raise ValueError("Invalid route name")
         effort = entry.get("reasoning_effort", "high" if preset == "inkling" else None)
-        token_parameter = entry.get("output_token_parameter", "max_tokens" if preset == "inkling-local" else None)
+        token_parameter = entry.get("output_token_parameter", LEGACY_OUTPUT_LIMIT if preset == "inkling-local" else None)
         # Validate transport and auth before reading any credential. In particular,
         # local no-auth routes must never load ambient hosted-provider secrets.
         route = ModelRoute(name, kind, model, base, "", tuple(purposes), *prices, effort,
@@ -310,8 +311,11 @@ class Settings:
     max_global_queued_runs: int = 1000
     interactive_reserved_slots: int = 1
     interactive_burst: int = 3
+    platform_mode: str = "standalone"
 
     def __post_init__(self):
+        if self.platform_mode not in ("standalone", "integrated"):
+            raise ValueError("AI_PLATFORM_MODE must be standalone or integrated")
         if (type(self.max_global_queued_runs) is not int or not 1 <= self.max_global_queued_runs <= 100000
                 or type(self.interactive_reserved_slots) is not int or not 0 <= self.interactive_reserved_slots <= 1024
                 or type(self.interactive_burst) is not int or not 1 <= self.interactive_burst <= 100):
@@ -322,6 +326,9 @@ class Settings:
             raise ValueError("Settings features must be validated operator permissions")
         if not isinstance(self.mcp, MCPSettings):
             raise ValueError("Settings MCP targets must be validated operator configuration")
+        self._validate_evidence_settings()
+
+    def _validate_evidence_settings(self):
         if (type(self.rag_timeout_seconds) not in (int, float)
                 or not math.isfinite(self.rag_timeout_seconds) or not 1 <= self.rag_timeout_seconds <= 360):
             raise ValueError("AGENT_RAG_TIMEOUT_SECONDS must be finite and within 1..360")
@@ -434,6 +441,7 @@ class Settings:
             keys=keys,
             rag_url=os.getenv("AGENT_RAG_URL", "http://127.0.0.1:8000").rstrip("/"),
             rag_keys=rag_keys,
+            platform_mode=os.getenv("AI_PLATFORM_MODE", "standalone"),
             provider="routed" if routes and provider == "offline" else provider,
             openai_key=credentials.get("OPENAI_API_KEY", ""),
             openai_base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),

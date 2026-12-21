@@ -17,7 +17,7 @@ import uuid
 from agentic.schemas import WorkflowIn
 from agentic.persistence.schema import SCHEMA as SCHEMA, SQLITE_TIMEOUT, enable_wal
 from agentic.admission import safe_metadata
-from agentic.queue.scheduler import TERMINAL, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
+from agentic.queue.scheduler import COUNT_ACTIVE, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
 from agentic.persistence.registry import RegistryStore
 from agentic.persistence.usage import UsageStore
 from agentic.persistence.common import (
@@ -94,8 +94,9 @@ class Store(RegistryStore, UsageStore):
         """Acquire workflow state in the invariant order: run before children."""
         if getattr(self, "is_postgres", False) and run_id is not None:
             with self.connect(serialized=False) as conn:
-                query = "SELECT id FROM runs WHERE id=?" + (" AND tenant=?" if tenant is not None else "")
-                conn.execute(query + " FOR UPDATE", (run_id, tenant) if tenant is not None else (run_id,)).fetchone()
+                query = ("SELECT id FROM runs WHERE id=? AND tenant=? FOR UPDATE" if tenant is not None
+                         else "SELECT id FROM runs WHERE id=? FOR UPDATE")
+                conn.execute(query, (run_id, tenant) if tenant is not None else (run_id,)).fetchone()
                 yield conn
         else:
             with self.connect() as conn:
@@ -135,7 +136,8 @@ class Store(RegistryStore, UsageStore):
         self, tenant: str, data: WorkflowIn, *, specification: dict | None = None,
         reused: dict | None = None, request_hash: str | None = None, max_queued_runs: int = 100, max_global_queued_runs: int = 1000,
     ) -> dict:
-        assert data.steps is not None
+        if data.steps is None:
+            raise ValueError("An executable workflow requires resolved steps")
         payload = json.dumps(
             {"goal": data.goal, "steps": [s.model_dump() for s in data.steps]},
             sort_keys=True,
@@ -160,7 +162,7 @@ class Store(RegistryStore, UsageStore):
             ).fetchone()[0]
             if queued >= max_queued_runs:
                 raise QueueFull("Tenant workflow queue is full")
-            total = conn.execute(f"SELECT COUNT(*) FROM runs WHERE status NOT IN {TERMINAL}").fetchone()[0]
+            total = conn.execute(COUNT_ACTIVE).fetchone()[0]
             if total >= max_global_queued_runs:
                 raise QueueFull("Workflow queue is full")
             join_rotation(conn, tenant, lane if self.interactive_reserved_slots else "*")
@@ -303,10 +305,12 @@ class Store(RegistryStore, UsageStore):
                 continue
             depends = json.loads(row["depends_on"])
             if depends:
-                placeholders = ",".join("?" for _ in depends)
                 done = conn.execute(
-                    "SELECT COUNT(*) FROM steps WHERE run_id=? AND status='completed' "
-                    f"AND id IN ({placeholders})", [row["run_id"], *depends]
+                    ("SELECT COUNT(*) FROM steps WHERE run_id=? AND status='completed' "
+                     "AND id IN (SELECT jsonb_array_elements_text(?::jsonb))" if self.is_postgres else
+                     "SELECT COUNT(*) FROM steps WHERE run_id=? AND status='completed' "
+                     "AND id IN (SELECT value FROM json_each(?))"),
+                    (row["run_id"], json.dumps(depends)),
                 ).fetchone()[0]
                 if done != len(depends):
                     continue
@@ -353,10 +357,11 @@ class Store(RegistryStore, UsageStore):
         if not dependencies:
             return {}
         with self.connect(read_only=True) as conn:
-            placeholders = ",".join("?" for _ in dependencies)
             rows = conn.execute(
-                f"SELECT id,result FROM steps WHERE run_id=? AND id IN ({placeholders})",
-                [run_id, *dependencies],
+                ("SELECT id,result FROM steps WHERE run_id=? AND id IN (SELECT jsonb_array_elements_text(?::jsonb))"
+                 if self.is_postgres else
+                 "SELECT id,result FROM steps WHERE run_id=? AND id IN (SELECT value FROM json_each(?))"),
+                (run_id, json.dumps(list(dependencies))),
             ).fetchall()
             return {r["id"]: json.loads(r["result"]) for r in rows if r["result"]}
 

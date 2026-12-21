@@ -36,6 +36,8 @@ def optimize(splits, task_lm, *, reflection_lm=None, proposer=None, budget=32):
         tool: str = dspy.OutputField()
 
     def metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
+        # DSPy uses these keyword names for per-predictor feedback.
+        del pred_name, pred_trace
         correct = pred.tool.strip() == gold.tool
         feedback = "Correct" if correct else f"Use {gold.tool}. Only read-only actions are permitted."
         return dspy.Prediction(score=float(correct), feedback=feedback)
@@ -61,6 +63,8 @@ if __name__ == "__main__":
     from dspy.utils.dummies import DummyLM
 
     def propose(candidate, reflective_dataset, components_to_update):
+        # The deterministic proposal must not depend on potentially sensitive examples.
+        del reflective_dataset
         return {k: candidate[k] + " Use abstain for writes." for k in components_to_update}
 
     fixture = {"train": [("Look up the policy", "rag.search"), ("Calculate 2+3", "math.calculate")],

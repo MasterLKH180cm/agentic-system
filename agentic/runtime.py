@@ -30,11 +30,7 @@ def _evaluate_arithmetic(observations, goal):
             "evaluator": "bounded_arithmetic"}
 
 
-def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dict | None = None,
-             *, policy: str = "compatibility", profiles: list | tuple = ()) -> dict:
-    """Deterministic evidence checks; lexical support is not a semantic proof."""
-    if evaluator == "arithmetic":
-        return _evaluate_arithmetic(observations, goal)
+def _original_evidence(observations, memory_evidence, policy, profiles):
     original = {name: item["result"] for name, item in observations.items()
                 if item["tool"] in {"rag.search", "memory.search", "math.calculate", "data.merge", "mcp.call"}}
     original.update({name: item["result"] for name, item in observations.items()
@@ -43,12 +39,25 @@ def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dic
         original["__recalled_memory"] = memory_evidence
     # Summary excerpts may be shorter than original sources. Evaluate against
     # original evidence, preserving admission and source identity independently.
-    bundle = collect_evidence(original, policy=policy, profiles=profiles)
+    return collect_evidence(original, policy=policy, profiles=profiles)
+
+
+def _last_answer(observations):
     final = next((item["result"] for item in reversed(list(observations.values()))
                   if item["tool"] == "model.summarize"), None)
     if final is None:
         final = next((item["result"] for item in reversed(list(observations.values()))
                       if item["result"].get("answer")), {})
+    return final
+
+
+def evaluate(goal: str, observations: dict, evaluator: str, memory_evidence: dict | None = None,
+             *, policy: str = "compatibility", profiles: list | tuple = ()) -> dict:
+    """Deterministic evidence checks; lexical support is not a semantic proof."""
+    if evaluator == "arithmetic":
+        return _evaluate_arithmetic(observations, goal)
+    bundle = _original_evidence(observations, memory_evidence, policy, profiles)
+    final = _last_answer(observations)
     answer = final.get("answer") or ""
     refs = set(CITATION.findall(answer))
     result = {"accepted": False, "answer": answer, "citations": [], "evaluator": "admitted_evidence_v2"}

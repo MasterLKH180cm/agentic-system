@@ -3,6 +3,7 @@ import asyncio
 from contextlib import suppress
 import logging
 import os
+from pathlib import Path
 import time
 
 from agentic.config import Settings
@@ -134,8 +135,13 @@ class Worker:
 
     async def serve(self) -> None:
         running: set[asyncio.Task] = set()
+        heartbeat = os.getenv("AGENT_WORKER_HEARTBEAT")
+        next_pulse = 0.0
         try:
             while True:
+                if heartbeat and time.monotonic() >= next_pulse:
+                    Path(heartbeat).touch(mode=0o600)
+                    next_pulse = time.monotonic() + 10
                 while len(running) < self.max_parallel:
                     try:
                         job = await run_sync(self.store.claim)

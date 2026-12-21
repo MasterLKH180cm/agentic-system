@@ -43,6 +43,18 @@ def decoded(result):
     return value["result"] if isinstance(value, dict) and set(value) == {"result"} else value
 
 
+def evidence_schema():
+    from jsonschema import Draft202012Validator
+
+    # CI checks out the pinned sibling under external/. Local clones are adjacent.
+    sibling = ROOT / "external/RAGs"
+    if not sibling.is_dir():
+        sibling = ROOT.parent / "RAGs"
+    schema = json.loads((sibling / "contracts/evidence-v2.schema.json").read_text())
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
 async def mcp_inspect(env, workflow_id, expected, question, mode, *, start=False):
     for module in ("rags.mcp_server", "agentic.mcp_server"):
         params = StdioServerParameters(command=sys.executable, args=["-m", module], env=env)
@@ -108,6 +120,12 @@ def main():
             "AGENT_RATE_PER_MINUTE": "3000", "AGENT_URL": agent_url, "AGENT_API_KEY": "disposable-agent-key",
             "AGENT_RAG_ADMISSION_POLICY": "compatibility",
         })
+        if not external:
+            worker_key = uuid.uuid4().hex
+            env.update(AI_PLATFORM_MODE="integrated",
+                       RAGS_KEYS_JSON=json.dumps({rag_key: tenant, worker_key: tenant}),
+                       RAGS_KEY_ROLES_JSON=json.dumps({rag_key: ["admin"], worker_key: ["evidence"]}),
+                       AGENT_RAG_KEYS_JSON=json.dumps({tenant: worker_key}))
         if postgres:
             env["AGENT_DATABASE_URL"] = postgres
         if rag_postgres:
@@ -168,7 +186,28 @@ def main():
                 assert expected in response.text
 
             if not external:
-                empty = request("POST", rag_url, "/query", data={"question": question, "generate": False})
+                capabilities = request("GET", rag_url, "/capabilities")
+                assert capabilities["execution"]["workflow_owner"] == "agentic-system"
+                assert not capabilities["features"]["agents"]
+                request("POST", rag_url, "/agents/runs", data={"goal": question}, expected=404)
+                headers = {"Authorization": "Bearer " + worker_key}
+                assert client.get(rag_url + "/documents", headers=headers).status_code == 403
+                headers.update({"X-RAG-Evidence-Contract": "unknown", "X-RAG-Tenant": tenant})
+                payload = {"question": question, "generate": False}
+                assert client.post(rag_url + "/query", headers=headers, json=payload).status_code == 409
+                headers.update({"X-RAG-Evidence-Contract": "2", "X-RAG-Tenant": "not-this-tenant"})
+                assert client.post(rag_url + "/query", headers=headers, json=payload).status_code == 403
+                checks.append("Only Agent owns execution and the scoped worker must negotiate evidence v2")
+                headers["X-RAG-Tenant"] = tenant
+                privileged = {**headers, "Authorization": "Bearer " + rag_key}
+                assert client.post(rag_url + "/query", headers=privileged, json=payload).status_code == 403
+                assert client.post(rag_url + "/query", headers=headers, json={**payload, "generate": True}).status_code == 422
+                assert client.post(rag_url + "/query", headers=headers, json={**payload, "mode": "adaptive"}).status_code == 422
+                contract = evidence_schema()
+                empty_response = client.post(rag_url + "/query", headers=headers, json=payload)
+                assert empty_response.headers["X-RAG-Evidence-Contract"] == "2"
+                empty = empty_response.json()
+                contract.validate(empty)
                 assert empty["outcome"] == "insufficient_evidence" and empty["answer"] is None
                 assert empty["refusal_reason"] == "no_candidates" and empty["citations"] == []
                 no_answer = submit(question)
@@ -189,6 +228,10 @@ def main():
                     "text": "# Session\nSession timeout is 30 minutes after inactivity. Refresh tokens rotate after login.",
                 })
                 allowed_documents = ["session-v03"]
+                positive = client.post(rag_url + "/query", headers=headers, json=payload)
+                positive.raise_for_status()
+                contract.validate(positive.json())
+                assert positive.json()["outcome"] == "success"
 
             run = submit(question, steps=[
                 {"id": "read", "tool": "rag.search", "args": {"mode": rag_mode}},

@@ -60,6 +60,16 @@ def configured():
     if FULL_STACK:
         agent = services["api"]["environment"]
         require(agent == services["worker"]["environment"], "API and worker configurations diverged")
+        require(agent["AI_PLATFORM_MODE"] == rag["AI_PLATFORM_MODE"] == "integrated",
+                "The stack requires a single workflow owner")
+        roles = json.loads(rag["RAGS_KEY_ROLES_JSON"])
+        tenants = json.loads(rag["RAGS_KEYS_JSON"])
+        bindings = json.loads(agent["AGENT_RAG_KEYS_JSON"])
+        require(bindings and (not agent.get("AGENT_RAG_API_KEY") or agent["AGENT_RAG_API_KEY"] in bindings.values()),
+                "The worker fallback must be empty or use a mapped evidence key")
+        for tenant, key in bindings.items():
+            require(tenants.get(key) == tenant and roles.get(key) == ["evidence"],
+                    "A worker credential is privileged or belongs to another tenant")
         require(agent["AGENT_MODEL_PROVIDER"] == "offline", "Default Agent provider is not offline")
         require(agent["AGENT_DATABASE_URL"].startswith("postgresql://agent_app:"), "Agent is not using its application role")
     overrides = {
@@ -146,6 +156,9 @@ def live():
     if FULL_STACK:
         agent_url, key = clients["AGENT_URL"], clients["AGENT_API_KEY"]
         ready(agent_url)
+        execution = request(rag_url, "/capabilities", rag_key)["execution"]
+        require(execution["workflow_owner"] == "agentic-system" and execution["evidence_contract"] == "2",
+                "Incompatible knowledge service")
         capabilities = request(agent_url, "/capabilities", key)
         require(capabilities["storage"]["backend"] == "postgresql", "Compose Agent is not using PostgreSQL")
         run_id = request(agent_url, "/workflows", key, {"goal": "When does the session expire?"})["id"]
