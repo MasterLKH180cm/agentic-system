@@ -30,8 +30,6 @@ from urllib.parse import urlsplit, urlunsplit
 import uuid
 
 import httpx
-import psycopg
-from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
 ALIAS = "gateway/inkling-2-mini-iq4nl-v1"
@@ -77,6 +75,9 @@ def environment(values):
 
 @contextmanager
 def temporary_gateway_database(admin_url):
+    import psycopg
+    from psycopg import sql
+
     parsed = urlsplit(admin_url)
     require(parsed.scheme in {"postgresql", "postgres"} and parsed.hostname is not None,
             "invalid_test_database_url")
@@ -126,6 +127,8 @@ class Fixture:
                     self.reply(503, {"error": {"message": "Synthetic transient failure",
                                               "type": "server_error", "code": "fixture_503"}})
                     return
+                if case == "accounting_timeout":
+                    fixture.release.wait(5)
                 if case == "slow":
                     fixture.release.wait(2)
                 message = {"role": "assistant", "content": "Fixture answer"}
@@ -195,7 +198,43 @@ def stop_process(process):
         process.wait(timeout=5)
 
 
+def require_timeout_charge(read_usage, expected_tokens, *, wait_seconds=3):
+    # A cancelled caller queues durable settlement without awaiting a DB lock.
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        usage = read_usage()
+        calls = usage["calls"]
+        require(len(calls) == 1, "timeout_reservation_count_mismatch")
+        row = calls[0]
+        require(row["charged_tokens"] == usage["charged_tokens"] == expected_tokens,
+                "timed_out_agentic_request_lost_conservative_charge")
+        if row["status"] == "uncertain_timeout":
+            return usage
+        require(row["status"] == "reserved", "unexpected_timeout_settlement")
+        require(time.monotonic() < deadline, "timeout_settlement_incomplete")
+        time.sleep(0.02)
+
+
+def check_in_flight_timeout(fixture, store, config, run_id):
+    from agentic.model import ModelGateway
+
+    system, prompt = "Synthetic fixture", "FIXTURE_CASE:accounting_timeout"
+    limited = ModelGateway(replace(config, model_timeout_seconds=1.5), store)
+    try:
+        asyncio.run(limited.complete(system, prompt, tenant="fixture", run_id=run_id))
+    except TimeoutError:
+        require(fixture.counts["accounting_timeout"] == 1, "timeout_request_not_observed_exactly_once")
+    else:
+        raise AcceptanceFailure("in_flight_deadline_not_enforced")
+    finally:
+        fixture.release.set()
+    expected = limited.input_units(system, prompt) + config.max_model_output_tokens
+    return require_timeout_charge(lambda: store.usage("fixture", run_id), expected)
+
+
 def check(args):
+    import psycopg
+
     report = {
         "schema_version": "litellm-process-acceptance-v1",
         "created_at": datetime.now(UTC).isoformat(),
@@ -451,8 +490,11 @@ def check(args):
                         elapsed = time.monotonic() - started
                         require(elapsed < 0.75, application + "_deadline_returned_too_late")
                         passed(application + "_complete_100ms_deadline", elapsed_seconds=round(elapsed, 4))
-                    fixture.release.set()
-                    time.sleep(0.3)
+                    # The 100 ms clock includes TLS setup and may expire before dispatch.
+                    charge_run = store.submit("fixture", WorkflowIn(goal="In-flight gateway accounting", steps=[
+                        Step(id="calculate", tool="math.calculate", args={"expression": "2+3"})
+                    ]))["id"]
+                    charge = check_in_flight_timeout(fixture, store, config, charge_run)
                     before = fixture.counts["transient"]
                     try:
                         router.complete(model="main", messages=[{"role": "user", "content": "FIXTURE_CASE:transient"}])
@@ -464,10 +506,10 @@ def check(args):
                     passed("single_upstream_attempt_without_retry_or_fallback")
                     require(fixture.failed_auth == 0, "upstream_authentication_failed")
                     accounting = store.usage("fixture", run_id)
-                    require(any(row["status"] == "uncertain_timeout" for row in accounting["calls"]),
-                            "timed_out_agentic_request_lost_conservative_charge")
-                    require(PRIVATE_REASONING not in json.dumps(accounting), "reasoning_in_usage_ledger")
-                    passed("timeout_reservation_is_conservatively_settled")
+                    require(PRIVATE_REASONING not in json.dumps([accounting, charge]), "reasoning_in_usage_ledger")
+                    require(fixture.counts["accounting_timeout"] == 1, "gateway_retried_timed_out_request")
+                    passed("timeout_reservation_is_conservatively_settled",
+                           charged_tokens=charge["charged_tokens"], status_after_timeout=charge["calls"][0]["status"])
                     report["upstream_request_counts"] = dict(sorted(fixture.counts.items()))
                     report["agentic_usage"] = {
                         "calls": len(accounting["calls"]), "charged_tokens": accounting["charged_tokens"],
