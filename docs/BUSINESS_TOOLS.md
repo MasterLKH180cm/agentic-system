@@ -22,7 +22,7 @@ Agentic 內建 **19 個無狀態工具**，用輸入資料計算、比較或產�
 | ERP／生產 `erp` | `plan_material_requirements` | 展開一層 BOM，依每件用料、產量、庫存、在途和包裝倍數，計算各料件毛需求與建議訂購量。 |
 | 業務 `sales` | `forecast_sales_pipeline` | 依輸入商機金額、階段與成交機率，彙總名目與機率加權金額。 |
 
-金額欄位 `*_minor` 為同一幣別的最小貨幣單位整數，如 USD 的 1250 表示 12.50 美元。`*_bps` 為基點，100 表示 1%。發票折扣及稅額按單項四捨五入，稅率由呼叫者輸入。商務日期使用 `YYYY-MM-DD`。大部分會計、採購與物料工具每次可處理 1–24 項，完整欄位與邊界可在使用者介面的 schema 查看。[營運計算實作](../agentic/business_operations.py) · [辦公與軟體工具實作](../agentic/business_office.py)
+金額欄位 `*_minor` 為同一幣別的最小貨幣單位整數，如 USD 的 1250 表示 12.50 美元。`*_bps` 為基點，100 表示 1%。發票折扣及稅額按單項四捨五入，稅率由呼叫者輸入。商務日期使用 `YYYY-MM-DD`。大部分會計、採購與物料工具每次可處理 1–24 項，完整欄位與邊界可在使用者介面的 schema 查看。[營運計算實作](../agentic/business/operations.py) · [辦公與軟體工具實作](../agentic/business/office.py)
 
 ### 啟用營運帳本後的工具
 
@@ -34,7 +34,7 @@ Agentic 內建 **19 個無狀態工具**，用輸入資料計算、比較或產�
 | 查請購 `erp` | `erp_purchase_request_status` | 依請購編號查詢狀態；查無資料會回傳 `found: false`。 |
 | 更新請購 `erp` | `erp_update_purchase_status` | **需獨立核准**。`requested` 可轉 `ordered` 或 `cancelled`；`ordered` 可轉 `received` 或 `cancelled`。傳入的 `expected_status` 必須仍有效。 |
 
-帳本把採購進度和庫存異動當作兩件事。收貨人先確認實收數量與儲位，再呼叫入庫工具。將請購標為 `received` 只會更新請購狀態。這組工具的持久化目的地是操作員設定的 SQLite 資料庫。第三方 ERP、行事曆、郵件或工單平台需要另行配置相應服務的 MCP target。[帳本實作](../agentic/business_journal.py) · [外部服務註冊](MCP_MANAGEMENT.md)
+帳本把採購進度和庫存異動當作兩件事。收貨人先確認實收數量與儲位，再呼叫入庫工具。將請購標為 `received` 只會更新請購狀態。這組工具的持久化目的地是操作員設定的 SQLite 資料庫。第三方 ERP、行事曆、郵件或工單平台需要另行配置相應服務的 MCP target。[帳本實作](../agentic/business/journal.py) · [外部服務註冊](MCP_MANAGEMENT.md)
 
 ## 個人使用：在 MCP client 直接使用無狀態工具
 

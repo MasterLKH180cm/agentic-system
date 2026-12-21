@@ -1,0 +1,10 @@
+[
+  "session.js",
+  "http.js",
+  "workflows.js",
+  "stream.js",
+  "tools.js",
+  "mcp-session.js",
+  "mcp-editor.js",
+  "mcp-actions.js"
+]

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-quality-contracts"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["quality_contracts"]
+package-dir = {quality_contracts = "."}

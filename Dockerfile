@@ -13,6 +13,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     for extra in $AGENT_EXTRAS; do set -- "$@" --extra "$extra"; done; unset IFS; \
     uv sync --locked --no-dev --no-editable --no-install-project "$@"
 COPY agentic ./agentic
+COPY frontend ./frontend
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; set --; IFS=,; \
     for extra in $AGENT_EXTRAS; do set -- "$@" --extra "$extra"; done; unset IFS; \

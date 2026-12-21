@@ -6,36 +6,24 @@ filesystem. Production multi-node installations should use PostgreSQL/Temporal.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
 import hashlib
 import json
-import math
 from pathlib import Path
-import re
 import sqlite3
 import time
 from typing import Iterator
 import uuid
 
-from agentic.schemas import NAME_PATTERN, WorkflowIn
+from agentic.schemas import WorkflowIn
+from agentic.persistence.schema import SCHEMA as SCHEMA, SQLITE_TIMEOUT, enable_wal
 from agentic.admission import safe_metadata
-from agentic.queue import TERMINAL, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
-
-
-class BudgetExceeded(ValueError):
-    """A request was stopped before exceeding the configured reservation budget."""
-
-
-class QueueFull(ValueError):
-    pass
-
-
-class LeaseLost(RuntimeError):
-    pass
-
-
-class MCPRevisionConflict(ValueError):
-    """A configuration was changed or deleted since the caller last read it."""
+from agentic.queue.scheduler import TERMINAL, join_rotation, lock_dispatch, migrate_queue, queue_wait_seconds, record_dispatch, select_run, workflow_class
+from agentic.persistence.registry import RegistryStore
+from agentic.persistence.usage import UsageStore
+from agentic.persistence.common import (
+    BudgetExceeded as BudgetExceeded, QueueFull as QueueFull, LeaseLost as LeaseLost,
+    MCPRevisionConflict as MCPRevisionConflict, stamp as stamp,
+)
 
 
 def deadline_result() -> dict:
@@ -43,87 +31,7 @@ def deadline_result() -> dict:
             "answer": "Execution stopped at the configured deadline.", "citations": []}
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS runs (
- id TEXT PRIMARY KEY, tenant TEXT NOT NULL, goal TEXT NOT NULL,
- status TEXT NOT NULL, idempotency_key TEXT, request_hash TEXT NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- specification TEXT NOT NULL DEFAULT '{}'
-);
-CREATE UNIQUE INDEX IF NOT EXISTS runs_idempotency
- ON runs(tenant,idempotency_key) WHERE idempotency_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS runs_tenant ON runs(tenant,created_at);
-CREATE TABLE IF NOT EXISTS queue_dispatch (
- id INTEGER PRIMARY KEY, turn BIGINT NOT NULL, interactive_streak INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS queue_tenant_turn (
- tenant TEXT NOT NULL, queue_class TEXT NOT NULL, last_turn BIGINT NOT NULL,
- PRIMARY KEY(tenant,queue_class)
-);
-CREATE TABLE IF NOT EXISTS steps (
- run_id TEXT NOT NULL, id TEXT NOT NULL, tool TEXT NOT NULL,
- args TEXT NOT NULL, depends_on TEXT NOT NULL, status TEXT NOT NULL,
- attempts INTEGER NOT NULL DEFAULT 0, available_at REAL NOT NULL DEFAULT 0,
- lease_until REAL, lease_token TEXT, approved INTEGER NOT NULL DEFAULT 0,
- approval_required INTEGER NOT NULL DEFAULT 0,
- result TEXT, error TEXT, checkpoint TEXT NOT NULL DEFAULT '{}',
- ordinal INTEGER NOT NULL DEFAULT 0,
- deadline_at REAL,
- PRIMARY KEY(run_id,id),
- FOREIGN KEY(run_id) REFERENCES runs(id)
-);
-CREATE INDEX IF NOT EXISTS steps_queue ON steps(status,available_at);
-CREATE TABLE IF NOT EXISTS events (
- id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
- tenant TEXT NOT NULL, run_id TEXT NOT NULL, step_id TEXT,
- type TEXT NOT NULL, payload TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_run ON events(run_id,id);
-CREATE TABLE IF NOT EXISTS definitions (
- tenant TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
- version INTEGER NOT NULL, definition TEXT NOT NULL, created_at TEXT NOT NULL,
- PRIMARY KEY(tenant,kind,name,version)
-);
-CREATE TABLE IF NOT EXISTS memories (
- tenant TEXT NOT NULL, namespace TEXT NOT NULL, id TEXT NOT NULL,
- content TEXT NOT NULL, metadata TEXT NOT NULL, source_run_id TEXT,
- expires_at REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- PRIMARY KEY(tenant,namespace,id)
-);
-CREATE INDEX IF NOT EXISTS memories_namespace ON memories(tenant,namespace,expires_at);
-CREATE TABLE IF NOT EXISTS model_usage (
- id TEXT PRIMARY KEY, tenant TEXT NOT NULL, run_id TEXT, route TEXT NOT NULL,
- purpose TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
- charged_tokens INTEGER NOT NULL, cost_microusd INTEGER, status TEXT NOT NULL,
- created_at TEXT NOT NULL,
- FOREIGN KEY(run_id) REFERENCES runs(id)
-);
-CREATE INDEX IF NOT EXISTS usage_run ON model_usage(tenant,run_id);
-CREATE TABLE IF NOT EXISTS artifact_refs (
- tenant TEXT NOT NULL, artifact_id TEXT NOT NULL, run_id TEXT NOT NULL,
- namespace TEXT NOT NULL, created_at TEXT NOT NULL,
- PRIMARY KEY(tenant,artifact_id,run_id), FOREIGN KEY(run_id) REFERENCES runs(id)
-);
-CREATE TABLE IF NOT EXISTS mcp_connections (
- tenant TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
- definition TEXT NOT NULL, catalog TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- PRIMARY KEY(tenant,id)
-);
-CREATE TABLE IF NOT EXISTS mcp_events (
- id INTEGER PRIMARY KEY AUTOINCREMENT, tenant TEXT NOT NULL,
- connection_id TEXT NOT NULL, revision INTEGER NOT NULL,
- actor TEXT NOT NULL, action TEXT NOT NULL, timestamp TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS mcp_events_tenant ON mcp_events(tenant,id);
-"""
-
-
-def stamp() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-class Store:
+class Store(RegistryStore, UsageStore):
     def __init__(
         self, path: str, *, lease_seconds: float = 180, max_attempts: int = 3,
         step_timeout_seconds: float = 300, interactive_reserved_slots: int = 1, interactive_burst: int = 3,
@@ -138,6 +46,8 @@ class Store:
         if path != ":memory:" and not self.is_postgres:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
+            if not self.is_postgres and path != ":memory:":
+                enable_wal(conn)
             conn.executescript(SCHEMA)
             conn.execute("BEGIN IMMEDIATE")
             # Additive migration preserves v0.1 runs and their original step order.
@@ -164,13 +74,10 @@ class Store:
             with connect(self.path, read_only=read_only, serialized=serialized) as conn:
                 yield conn
             return
-        conn = sqlite3.connect(self.path, timeout=20)
+        conn = sqlite3.connect(self.path, timeout=SQLITE_TIMEOUT)
         try:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("PRAGMA busy_timeout=20000")
-            if self.path != ":memory:":
-                conn.execute("PRAGMA journal_mode=WAL")
             if read_only:
                 conn.execute("PRAGMA query_only=ON")
                 conn.execute("BEGIN")
@@ -226,7 +133,7 @@ class Store:
 
     def submit(
         self, tenant: str, data: WorkflowIn, *, specification: dict | None = None,
-        request_hash: str | None = None, max_queued_runs: int = 100, max_global_queued_runs: int = 1000,
+        reused: dict | None = None, request_hash: str | None = None, max_queued_runs: int = 100, max_global_queued_runs: int = 1000,
     ) -> dict:
         assert data.steps is not None
         payload = json.dumps(
@@ -273,6 +180,14 @@ class Store:
                      int(step.approval_required), ordinal),
                 )
             self.event(conn, tenant, run_id, None, "created", {"steps": len(data.steps)})
+            for step_id, result in (reused or {}).items():
+                updated = conn.execute(
+                    "UPDATE steps SET status='completed',result=? WHERE run_id=? AND id=?",
+                    (json.dumps(result, allow_nan=False), run_id, step_id),
+                )
+                if updated.rowcount != 1:
+                    raise ValueError("Unknown reused checkpoint")
+                self.event(conn, tenant, run_id, step_id, "reused", {})
         return {"id": run_id, "duplicate": False}
 
     def get(self, tenant: str, run_id: str) -> dict | None:
@@ -286,9 +201,11 @@ class Store:
                 "SELECT id,tool,args,depends_on,status,attempts,approval_required,"
                 "approved,result,error,checkpoint,deadline_at FROM steps WHERE run_id=? ORDER BY ordinal,id", (run_id,)
             ).fetchall()
+            specification = json.loads(run["specification"])
+            specification.pop("_traceparent", None)
             return {
                 **dict(run),
-                "specification": json.loads(run["specification"]),
+                "specification": specification,
                 "steps": [
                     {
                         **dict(s),
@@ -550,7 +467,11 @@ class Store:
 
     @staticmethod
     def fingerprint(data: WorkflowIn) -> str:
-        body = json.dumps(data.model_dump(), sort_keys=True, separators=(",", ":"))
+        fields = data.model_dump()
+        for name in ("prompt_id", "prompt_version", "team"):
+            if fields[name] is None:
+                fields.pop(name)
+        body = json.dumps(fields, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode()).hexdigest()
 
     def duplicate(self, tenant: str, data: WorkflowIn) -> dict | None:
@@ -651,338 +572,3 @@ class Store:
                 return ids
         # Expiry is a committed outcome, so never raise inside its transaction.
         raise LeaseLost("Planner lease or execution deadline is no longer active")
-
-    def register(self, tenant: str, kind: str, definition: dict) -> dict:
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            exists = conn.execute(
-                "SELECT 1 FROM definitions WHERE tenant=? AND kind=? AND name=? AND version=?",
-                (tenant, kind, definition["name"], definition["version"]),
-            ).fetchone()
-            if exists:
-                raise ValueError("Definition versions are immutable")
-            conn.execute(
-                "INSERT INTO definitions(tenant,kind,name,version,definition,created_at) VALUES(?,?,?,?,?,?)",
-                (tenant, kind, definition["name"], definition["version"], json.dumps(definition), stamp()),
-            )
-        return definition
-
-    def definition(self, tenant: str, kind: str, name: str, version: int | None = None) -> dict | None:
-        with self.connect(read_only=True) as conn:
-            sql = "SELECT definition FROM definitions WHERE tenant=? AND kind=? AND name=?"
-            args = [tenant, kind, name]
-            if version is not None:
-                sql += " AND version=?"
-                args.append(version)
-            row = conn.execute(sql + " ORDER BY version DESC LIMIT 1", args).fetchone()
-            return json.loads(row["definition"]) if row else None
-
-    def definitions(self, tenant: str, kind: str) -> list[dict]:
-        with self.connect(read_only=True) as conn:
-            return [json.loads(row["definition"]) for row in conn.execute(
-                "SELECT definition FROM definitions WHERE tenant=? AND kind=? "
-                "ORDER BY name,version DESC LIMIT 300", (tenant, kind),
-            )]
-
-    @staticmethod
-    def _mcp_row(row) -> dict | None:
-        if row is None:
-            return None
-        return {"id": row["id"], "revision": row["revision"],
-                "definition": json.loads(row["definition"]), "catalog": json.loads(row["catalog"]),
-                "deleted": bool(row["deleted"]), "created_at": row["created_at"],
-                "updated_at": row["updated_at"]}
-
-    @staticmethod
-    def _mcp_json(value: dict) -> str:
-        if not isinstance(value, dict):
-            raise ValueError("MCP configuration requires a JSON object")
-        try:
-            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            if len(encoded.encode("utf-8")) > 262_144:
-                raise ValueError("MCP configuration exceeds its size limit")
-        except (TypeError, UnicodeError, RecursionError) as exc:
-            raise ValueError("MCP configuration must be bounded JSON") from exc
-        return encoded
-
-    @staticmethod
-    def _mcp_identity(connection_id: str, expected_revision: int, actor: str) -> None:
-        if not isinstance(connection_id, str) or re.fullmatch(NAME_PATTERN, connection_id) is None:
-            raise ValueError("Invalid MCP connection identifier")
-        if type(expected_revision) is not int or not 0 <= expected_revision < 2**31 - 1:
-            raise ValueError("Invalid MCP expected revision")
-        if not isinstance(actor, str) or not actor or len(actor) > 512:
-            raise ValueError("Invalid MCP configuration actor")
-
-    def mcp_list(self, tenant: str) -> list[dict]:
-        """Read committed configuration for this process; no process-local cache."""
-        with self.connect(read_only=True) as conn:
-            return [self._mcp_row(row) for row in conn.execute(
-                "SELECT * FROM mcp_connections WHERE tenant=? AND deleted=0 ORDER BY id", (tenant,),
-            )]
-
-    def mcp_get(self, tenant: str, connection_id: str) -> dict | None:
-        # Tombstones remain visible to the runtime so it can distinguish a
-        # revoked connection from a new record with the same name.
-        with self.connect(read_only=True) as conn:
-            return self._mcp_row(conn.execute(
-                "SELECT * FROM mcp_connections WHERE tenant=? AND id=?", (tenant, connection_id),
-            ).fetchone())
-
-    def _mcp_put(self, conn, tenant: str, connection_id: str, definition: dict, catalog: dict,
-                 expected_revision: int, actor: str, action: str) -> dict:
-        self._mcp_identity(connection_id, expected_revision, actor)
-        if action not in {"create", "update", "discover", "import"}:
-            raise ValueError("Invalid MCP configuration action")
-        definition_json, catalog_json = self._mcp_json(definition), self._mcp_json(catalog)
-        row = conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
-                           (tenant, connection_id)).fetchone()
-        if row is None:
-            if expected_revision != 0:
-                raise MCPRevisionConflict("MCP connection revision changed; reload before saving")
-            count = conn.execute("SELECT COUNT(*) FROM mcp_connections WHERE tenant=? AND deleted=0", (tenant,)).fetchone()[0]
-            if count >= 32:
-                raise ValueError("MCP connection limit reached")
-            revision, created = 1, stamp()
-            conn.execute(
-                "INSERT INTO mcp_connections(tenant,id,revision,definition,catalog,deleted,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,0,?,?)", (tenant, connection_id, revision, definition_json, catalog_json, created, created),
-            )
-        else:
-            if row["deleted"] or expected_revision != row["revision"]:
-                raise MCPRevisionConflict("MCP connection revision changed or was deleted; reload before saving")
-            revision, created = row["revision"] + 1, row["created_at"]
-            conn.execute(
-                "UPDATE mcp_connections SET revision=?,definition=?,catalog=?,updated_at=? "
-                "WHERE tenant=? AND id=? AND revision=? AND deleted=0",
-                (revision, definition_json, catalog_json, stamp(), tenant, connection_id, expected_revision),
-            )
-        conn.execute("INSERT INTO mcp_events(tenant,connection_id,revision,actor,action,timestamp) VALUES(?,?,?,?,?,?)",
-                     (tenant, connection_id, revision, actor, action, stamp()))
-        return self._mcp_row(conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
-                                          (tenant, connection_id)).fetchone())
-
-    def mcp_put(self, tenant: str, connection_id: str, definition: dict, catalog: dict,
-                expected_revision: int, actor: str, action: str = "update") -> dict:
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return self._mcp_put(conn, tenant, connection_id, definition, catalog, expected_revision, actor, action)
-
-    def mcp_import(self, tenant: str, entries: list[dict], actor: str) -> list[dict]:
-        """Merge only named records, with all revisions checked in one transaction."""
-        if not isinstance(entries, list) or not 1 <= len(entries) <= 32:
-            raise ValueError("MCP import requires 1..32 connections")
-        identifiers = [entry.get("id") for entry in entries if isinstance(entry, dict)]
-        if len(identifiers) != len(entries) or any(not isinstance(value, str) for value in identifiers):
-            raise ValueError("Invalid MCP import entries")
-        if len(set(identifiers)) != len(identifiers):
-            raise ValueError("MCP import connection identifiers must be unique")
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return [self._mcp_put(conn, tenant, entry["id"], entry["definition"], entry["catalog"],
-                                  entry["expected_revision"], actor, "import") for entry in entries]
-
-    def mcp_delete(self, tenant: str, connection_id: str, expected_revision: int, actor: str) -> dict:
-        self._mcp_identity(connection_id, expected_revision, actor)
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT * FROM mcp_connections WHERE tenant=? AND id=?",
-                               (tenant, connection_id)).fetchone()
-            if row is None or row["deleted"] or row["revision"] != expected_revision:
-                raise MCPRevisionConflict("MCP connection revision changed or was deleted; reload before deleting")
-            revision = row["revision"] + 1
-            conn.execute("UPDATE mcp_connections SET revision=?,deleted=1,updated_at=? WHERE tenant=? AND id=?",
-                         (revision, stamp(), tenant, connection_id))
-            conn.execute("INSERT INTO mcp_events(tenant,connection_id,revision,actor,action,timestamp) VALUES(?,?,?,?,?,?)",
-                         (tenant, connection_id, revision, actor, "delete", stamp()))
-            return {"id": connection_id, "revision": revision, "deleted": True}
-
-    def mcp_events(self, tenant: str, after: int = 0, limit: int = 100) -> list[dict]:
-        if type(after) is not int or not 0 <= after <= 2**63 - 1 or type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("Invalid MCP event pagination")
-        with self.connect(read_only=True) as conn:
-            return [{name: row[name] for name in ("id", "connection_id", "revision", "actor", "action", "timestamp")}
-                    for row in conn.execute("SELECT * FROM mcp_events WHERE tenant=? AND id>? ORDER BY id LIMIT ?",
-                                            (tenant, after, limit))]
-
-    def put_memory(self, tenant: str, namespace: str, record_id: str, record) -> dict:
-        now = stamp()
-        expires = time.time() + record.ttl_seconds if record.ttl_seconds else None
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if record.source_run_id and conn.execute(
-                "SELECT 1 FROM runs WHERE tenant=? AND id=?", (tenant, record.source_run_id),
-            ).fetchone() is None:
-                raise ValueError("Memory provenance must reference this tenant's workflow")
-            conn.execute(
-                "INSERT INTO memories(tenant,namespace,id,content,metadata,source_run_id,expires_at,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(tenant,namespace,id) DO UPDATE SET "
-                "content=excluded.content,metadata=excluded.metadata,source_run_id=excluded.source_run_id,"
-                "expires_at=excluded.expires_at,updated_at=excluded.updated_at",
-                (tenant, namespace, record_id, record.content, json.dumps(record.metadata),
-                 record.source_run_id, expires, now, now),
-            )
-        return self.memory(tenant, namespace, record_id)
-
-    @staticmethod
-    def _memory_row(row) -> dict:
-        return {**dict(row), "metadata": json.loads(row["metadata"])}
-
-    def memory(self, tenant: str, namespace: str, record_id: str) -> dict | None:
-        with self.connect(read_only=True) as conn:
-            row = conn.execute(
-                "SELECT * FROM memories WHERE tenant=? AND namespace=? AND id=? "
-                "AND (expires_at IS NULL OR expires_at>?)", (tenant, namespace, record_id, time.time()),
-            ).fetchone()
-            return self._memory_row(row) if row else None
-
-    def memory_candidates(self, tenant: str, namespace: str, terms: list[str]) -> list[dict]:
-        sql = "SELECT * FROM memories WHERE tenant=? AND namespace=? AND (expires_at IS NULL OR expires_at>?)"
-        args: list = [tenant, namespace, time.time()]
-        if terms:
-            sql += " AND (" + " OR ".join("LOWER(content) LIKE ?" for _ in terms) + ")"
-            args.extend("%" + term.replace("%", "").replace("_", "") + "%" for term in terms)
-        sql += " ORDER BY updated_at DESC,id LIMIT 500"
-        with self.connect(read_only=True) as conn:
-            return [self._memory_row(row) for row in conn.execute(sql, args)]
-
-    def delete_memory(self, tenant: str, namespace: str, record_id: str) -> bool:
-        with self.connect() as conn:
-            return conn.execute(
-                "DELETE FROM memories WHERE tenant=? AND namespace=? AND id=?", (tenant, namespace, record_id),
-            ).rowcount > 0
-
-    def remaining_model_tokens(self, tenant: str, run_id: str | None, default_limit: int) -> int:
-        """Packing hint only; the following atomic reservation is authoritative."""
-        if run_id is None:
-            return default_limit
-        with self.connect(read_only=True) as db:
-            row = db.execute("SELECT specification,status FROM runs WHERE tenant=? AND id=?", (tenant, run_id)).fetchone()
-            if row is None or row["status"] in {"failed", "completed", "cancelled"}:
-                raise LeaseLost("Model packing requires an active tenant workflow")
-            specification = json.loads(row["specification"])
-            used = int(db.execute("SELECT COALESCE(SUM(charged_tokens),0) FROM model_usage WHERE tenant=? AND run_id=?",
-                                  (tenant, run_id)).fetchone()[0])
-            remaining = specification.get("max_model_tokens", default_limit) - used
-            if remaining <= 0:
-                raise BudgetExceeded("Workflow model budget is exhausted")
-            return remaining
-
-    def reserve_usage(
-        self, tenant: str, run_id: str | None, route: str, purpose: str,
-        tokens: int, cost_microusd: int | None, *, default_limit: int = 12000,
-    ) -> str:
-        reservation = uuid.uuid4().hex
-        with self._run_connection(run_id, tenant=tenant) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            specification = {}
-            if run_id:
-                row = conn.execute(
-                    "SELECT specification,status FROM runs WHERE tenant=? AND id=?", (tenant, run_id),
-                ).fetchone()
-                if row is None or row["status"] in {"failed", "completed", "cancelled"}:
-                    raise LeaseLost("Model request requires an active tenant workflow")
-                specification = json.loads(row["specification"])
-                usage = conn.execute(
-                    "SELECT COALESCE(SUM(charged_tokens),0) AS spent_tokens,"
-                    "COALESCE(SUM(cost_microusd),0) AS spent_cost "
-                    "FROM model_usage WHERE tenant=? AND run_id=?", (tenant, run_id),
-                ).fetchone()
-                spent_tokens, spent_cost = int(usage["spent_tokens"]), int(usage["spent_cost"])
-            else:
-                spent_tokens, spent_cost = 0, 0
-            budget = specification.get("max_model_tokens", default_limit)
-            cost_budget = specification.get("max_cost_usd")
-            if tokens < 0 or spent_tokens + tokens > budget:
-                raise BudgetExceeded("Token reservation would exceed the workflow budget")
-            if cost_budget is not None and (
-                cost_microusd is None or spent_cost + cost_microusd > math.floor(cost_budget * 1_000_000)
-            ):
-                raise BudgetExceeded("Cost reservation requires prices and sufficient workflow budget")
-            conn.execute(
-                "INSERT INTO model_usage(id,tenant,run_id,route,purpose,charged_tokens,cost_microusd,status,created_at) "
-                "VALUES(?,?,?,?,?,?,?,'reserved',?)",
-                (reservation, tenant, run_id, route, purpose, tokens, cost_microusd, stamp()),
-            )
-            if run_id:
-                self.event(conn, tenant, run_id, None, "model_reserved", {"route": route, "purpose": purpose})
-        return reservation
-
-    def settle_usage(
-        self, reservation: str, *, input_tokens: int | None = None,
-        output_tokens: int | None = None, cost_microusd: int | None = None, status: str = "reported",
-    ) -> None:
-        with self.connect(read_only=True) as conn:
-            owner = conn.execute("SELECT run_id,tenant FROM model_usage WHERE id=?", (reservation,)).fetchone()
-        if owner is None:
-            return
-        with self._run_connection(owner["run_id"], tenant=owner["tenant"]) as conn:
-            # The reserved-state check, final charge and event are one transition.
-            # Retried or concurrent settlement must preserve the first result.
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT * FROM model_usage WHERE id=?", (reservation,)).fetchone()
-            if not row or row["status"] != "reserved":
-                return
-            reported = input_tokens is not None and output_tokens is not None
-            conn.execute(
-                "UPDATE model_usage SET input_tokens=?,output_tokens=?,charged_tokens=?,cost_microusd=?,status=? WHERE id=?",
-                (input_tokens, output_tokens, input_tokens + output_tokens if reported else row["charged_tokens"],
-                 cost_microusd if reported else row["cost_microusd"], status, reservation),
-            )
-            if row["run_id"]:
-                self.event(conn, row["tenant"], row["run_id"], None, "model_usage", {
-                    "route": row["route"], "purpose": row["purpose"], "status": status,
-                    "input_tokens": input_tokens, "output_tokens": output_tokens,
-                })
-
-    def usage(self, tenant: str, run_id: str | None = None, *, namespaces: list[str] | None = None) -> dict:
-        sql = "SELECT model_usage.* FROM model_usage WHERE model_usage.tenant=?"
-        args = [tenant]
-        if run_id is not None:
-            sql += " AND model_usage.run_id=?"
-            args.append(run_id)
-        if namespaces is not None:
-            # Bind namespace values in SQL before returning records or totals.
-            # Unbound usage has no workflow namespace and is excluded. Both
-            # sides of the join are tenant-scoped, including legacy default runs.
-            if namespaces:
-                namespace = ("CASE WHEN jsonb_exists(r.specification::jsonb,'memory_namespace') "
-                             "THEN r.specification::jsonb->>'memory_namespace' ELSE 'default' END"
-                             if self.is_postgres else
-                             "CASE WHEN json_type(r.specification,'$.memory_namespace') IS NULL "
-                             "THEN 'default' ELSE json_extract(r.specification,'$.memory_namespace') END")
-                sql += (" AND EXISTS (SELECT 1 FROM runs r WHERE r.id=model_usage.run_id "
-                        "AND r.tenant=model_usage.tenant AND " + namespace + " IN (" +
-                        ",".join("?" for _ in namespaces) + "))")
-                args.extend(namespaces)
-            else:
-                sql += " AND 1=0"
-        with self.connect(read_only=True) as conn:
-            records = [dict(row) for row in conn.execute(sql + " ORDER BY model_usage.created_at,model_usage.id", args)]
-        known_cost = sum(row["cost_microusd"] or 0 for row in records) / 1_000_000
-        cost_complete = all(row["cost_microusd"] is not None for row in records)
-        return {
-            "calls": records, "charged_tokens": sum(row["charged_tokens"] for row in records),
-            "estimated_cost_usd": known_cost if cost_complete else None,
-            "known_cost_usd": known_cost, "cost_complete": cost_complete,
-            "usage_complete": all(row["status"] == "reported" for row in records),
-        }
-
-    def register_artifact(self, job: dict, reference: dict) -> bool:
-        with self._run_connection(job["run_id"], tenant=job["tenant"]) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if not self._owns(conn, job):
-                return False
-            conn.execute(
-                "INSERT INTO artifact_refs(tenant,artifact_id,run_id,namespace,created_at) VALUES(?,?,?,?,?) "
-                "ON CONFLICT(tenant,artifact_id,run_id) DO NOTHING",
-                (job["tenant"], reference["artifact_id"], job["run_id"],
-                 job.get("specification", {}).get("memory_namespace", "default"), stamp()),
-            )
-            return True
-
-    def artifact_namespaces(self, tenant: str, artifact_id: str) -> list[str]:
-        with self.connect(read_only=True) as conn:
-            return [row["namespace"] for row in conn.execute(
-                "SELECT namespace FROM artifact_refs WHERE tenant=? AND artifact_id=?", (tenant, artifact_id),
-            )]

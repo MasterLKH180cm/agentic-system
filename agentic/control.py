@@ -1,6 +1,7 @@
 """Immutable definitions and policy intersections, resolved before execution."""
 from copy import deepcopy
 
+from agentic.composition import compile_team
 from agentic.config import Settings
 from agentic.features import Features
 from agentic.mcp_management import MCPManager
@@ -30,9 +31,8 @@ class ControlPlane:
             self.settings.features.require("agent_loop")
         definition = REGISTRY_MODELS[kind].model_validate(payload)
         policy = self.server_policy(tenant)
-        if kind in {"agents", "policies"}:
-            if not set(definition.allowed_tools) <= set(policy.allowed_tools):
-                raise PermissionError("Definition grants tools outside server policy")
+        if kind in {"agents", "policies"} and not set(definition.allowed_tools) <= set(policy.allowed_tools):
+            raise PermissionError("Definition grants tools outside server policy")
         if kind == "agents" and definition.memory_namespace not in policy.allowed_namespaces:
             raise PermissionError("Agent memory namespace is not allowed")
         if kind == "policies" and not set(definition.allowed_namespaces) <= set(policy.allowed_namespaces):
@@ -80,9 +80,12 @@ class ControlPlane:
     def validate_submission_features(self, payload: WorkflowIn) -> None:
         features = self.settings.features
         features.require(payload.runtime_mode)
-        if payload.agent_id or payload.workflow_id or payload.policy_id:
+        if payload.agent_id or payload.workflow_id or payload.policy_id or payload.prompt_id or payload.team:
             features.require("registry")
-        if payload.runtime_mode == "agent_loop":
+        if payload.team:
+            features.require_tool("agent.run", online=self.settings.provider != "offline")
+            features.require_tool("data.merge")
+        elif payload.runtime_mode == "agent_loop":
             features.require_tool("agent.run", online=self.settings.provider != "offline")
         elif payload.steps is not None:
             for step in payload.steps:
@@ -165,7 +168,15 @@ class ControlPlane:
                 "arithmetic" if offline_plan(payload.goal)[0].tool == "math.calculate" else "evidence"
             ),
         }
-        if payload.runtime_mode == "agent_loop":
+        if payload.prompt_id:
+            prompt = self.store.definition(tenant, "prompts", payload.prompt_id, payload.prompt_version)
+            if prompt is None:
+                raise LookupError("Planner prompt not found")
+            snapshots["prompt"] = prompt
+            specification["instructions"] = prompt["instructions"]
+        if payload.team:
+            steps = compile_team(self, tenant, payload, specification)
+        elif payload.runtime_mode == "agent_loop":
             if "agent.run" not in allowed:
                 raise PermissionError("Agent runtime is not permitted by policy")
             steps = [Step(id="agent", tool="agent.run")]

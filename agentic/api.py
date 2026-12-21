@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from agentic.auth import Authenticator
 from agentic.async_io import OffloadBusy, run_sync
+from agentic.composition import ForkRequest, prepare_fork
 from agentic.config import Settings
 from agentic.control import ControlPlane
 from agentic.features import FeatureDisabled
@@ -17,10 +18,10 @@ from agentic.memory import Memory
 from agentic.mcp_api import install_mcp_api
 from agentic.mcp_management import MCPManager
 from agentic.model import ModelGateway
-from agentic.queue_view import queue_summary
+from agentic.queue.view import queue_summary
 from agentic.schemas import ApprovalIn, MemoryIn, NAME_PATTERN, REGISTRY_MODELS, WorkflowIn
 from agentic.store import QueueFull, Store
-from agentic.telemetry import install_telemetry
+from agentic.telemetry import install_telemetry, trace_headers
 from agentic.tools import Tools
 
 
@@ -71,7 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.mcp_manager = mcp_manager
     install_telemetry(app, allowed=config.features.enabled("telemetry"))
 
-    async def submit_workflow(payload: WorkflowIn, tenant: str, *, principal=None) -> dict:
+    async def submit_workflow(payload: WorkflowIn, tenant: str, *, principal=None, fork=None) -> dict:
         async def replay(result):
             if principal is not None:
                 original = await run_sync(store.get, tenant, result["id"])
@@ -94,7 +95,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # it, so a concurrent newer version cannot change the decision.
             resolved_payload = payload
             needs_mcp = payload.runtime_mode == "agent_loop" or config.provider != "offline"
-            if payload.steps is not None:
+            if payload.team:
+                needs_mcp = False
+            elif payload.steps is not None:
                 needs_mcp = any(step.tool == "mcp.call" for step in payload.steps)
             elif payload.workflow_id:
                 definition = await run_sync(store.definition, tenant, "workflows", payload.workflow_id,
@@ -121,8 +124,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if payload.steps or payload.workflow_id:
                     control.validate_steps(compiled.steps, specification, features=config.features,
                                            online=config.provider != "offline")
+            reused = None
+            if fork:
+                lineage, reused, previous = fork
+                for key in ("rag_admission_policy", "rag_admission_profile_ids"):
+                    if previous.get(key) != specification.get(key):
+                        raise PermissionError("Evidence policy changed since checkpoint")
+                specification["fork"] = lineage
+            parent = trace_headers(app.state.telemetry.enabled).get("traceparent")
+            if parent:
+                specification["_traceparent"] = parent
             result = await run_sync(
-                store.submit, tenant, compiled, specification=specification,
+                store.submit, tenant, compiled, specification=specification, reused=reused,
                 request_hash=store.fingerprint(payload), max_queued_runs=config.max_queued_runs,
                 max_global_queued_runs=config.max_global_queued_runs,
             )
@@ -188,6 +201,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict:
         principal = await run_sync(auth.authenticate, request.headers.get("authorization"))
         result = await submit_workflow(payload, tenant, principal=principal)
+        response.headers["Location"] = f"/workflows/{result['id']}"
+        return result
+
+    @app.post("/workflows/{run_id}/forks", status_code=202)
+    async def fork_workflow(run_id: str, payload: ForkRequest, request: Request, response: Response,
+                            tenant: str = Depends(auth.tenant_dependency("workflow:write"))):
+        source = await run_sync(authorized_run, request, tenant, run_id)
+        principal = await run_sync(auth.authenticate, request.headers.get("authorization"))
+        try:
+            data, lineage, reused = prepare_fork(source, payload)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid or ineligible checkpoint") from exc
+        result = await submit_workflow(data, tenant, principal=principal,
+                                       fork=(lineage, reused, source["specification"]))
         response.headers["Location"] = f"/workflows/{result['id']}"
         return result
 

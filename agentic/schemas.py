@@ -180,7 +180,22 @@ def validate_dag(steps: list[Step]) -> None:
         visit(name)
 
 
+class PromptDefinition(StrictModel):
+    name: str = Field(pattern=NAME_PATTERN)
+    version: int = Field(ge=1, le=2**31-1)
+    instructions: str = Field(min_length=1, max_length=4000)
+
+
+class TeamMember(StrictModel):
+    agent_id: str = Field(pattern=NAME_PATTERN)
+    agent_version: int = Field(ge=1)
+    goal: str = Field(min_length=3, max_length=2000)
+
+
 class WorkflowIn(StrictModel):
+    team: list[TeamMember] | None = Field(default=None, min_length=1, max_length=6)
+    prompt_id: str | None = Field(default=None, pattern=NAME_PATTERN)
+    prompt_version: int | None = Field(default=None, ge=1, le=2**31-1)
     goal: str = Field(min_length=3, max_length=2000)
     steps: list[Step] | None = Field(default=None, max_length=24)
     idempotency_key: str | None = Field(
@@ -200,7 +215,12 @@ class WorkflowIn(StrictModel):
 
     @model_validator(mode="after")
     def check_workflow(self) -> "WorkflowIn":
-        for name in ("agent", "policy", "workflow"):
+        if self.team and (self.steps or self.agent_id or self.workflow_id or self.prompt_id
+                          or self.runtime_mode != "dag"):
+            raise ValueError("A team is a standalone DAG")
+        if self.prompt_id and (self.runtime_mode != "agent_loop" or self.agent_id):
+            raise ValueError("Use a planner prompt with an independent agent loop")
+        for name in ("agent", "policy", "workflow", "prompt"):
             if getattr(self, name + "_version") is not None and getattr(self, name + "_id") is None:
                 raise ValueError(f"{name}_version requires {name}_id")
         if self.steps is not None:
@@ -270,6 +290,7 @@ class PolicyDefinition(StrictModel):
 
 
 REGISTRY_MODELS = {
+    "prompts": PromptDefinition,
     "agents": AgentDefinition, "workflows": WorkflowDefinition, "policies": PolicyDefinition,
 }
 

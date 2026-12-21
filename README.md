@@ -1,5 +1,7 @@
 # Agentic System
 
+[Frontend source](frontend/) · [Browser entry](frontend/index.html) · [JavaScript](frontend/js/) · [Repository map](docs/REPOSITORY.md)
+
 [![CI](https://github.com/MasterLKH180cm/agentic-system/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/MasterLKH180cm/agentic-system/actions/workflows/ci.yml)
 
 **Run durable workflows and bounded agents, inspect their evidence, and approve effects with a separate identity.**
@@ -26,6 +28,8 @@ namespace-scoped usage, persistence concurrency and MCP provider validation.
 An [optional shared LiteLLM gateway](docs/LITELLM.md) connects generation in
 both applications; default Agentic generation stays offline and RAG embeddings
 stay local unless explicitly configured otherwise.
+
+[Trace workflows in Phoenix or LangSmith, audit tool calls and test routing prompts](docs/AI_QUALITY.md) · [Implementation plan](docs/AI_QUALITY_PLAN.md) · [Quality checks and release limits](docs/QUALITY_RELEASE.md)
 
 ## Contents
 

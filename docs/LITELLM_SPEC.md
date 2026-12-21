@@ -34,7 +34,7 @@ Embedding fallback across spaces is never enabled by the generation profile.
 ## Deployment and trust
 
 Provide an opt-in Compose overlay/profile for the full stack and a standalone
-gateway Compose deployment. Pin LiteLLM to the verified stable `1.110.2`
+gateway Compose deployment. Pin LiteLLM to the verified stable `1.114.2`
 release; retain the upstream release and signing-verification instructions.
 No floating `main`, `latest` or `main-stable` tags are allowed.
 
@@ -86,7 +86,7 @@ Configuration, logs, test reports and diagnostics must not expose secrets.
 
 ## Upstream sources
 
-- https://docs.litellm.ai/release_notes/v1.110.2/v1-110-2
+- https://docs.litellm.ai/release_notes/v1.114.2/v1-114-2
 - https://docs.litellm.ai/docs/proxy/release_cycle
 - https://docs.litellm.ai/docs/proxy/docker_image_security
 - https://docs.litellm.ai/docs/routing

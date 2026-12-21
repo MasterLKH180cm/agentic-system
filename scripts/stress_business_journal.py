@@ -88,7 +88,7 @@ def plan(orders: int, seed: int):
 
 
 def initialize(path, barrier):
-    from agentic.business_journal import build_tools
+    from agentic.business.journal import build_tools
 
     for tenant in TENANTS:
         _tools[tenant] = {fn.__name__: fn for _, fn, _, _ in build_tools(path, tenant)}
@@ -230,7 +230,7 @@ def main():
             "python": platform.python_version(), "platform": platform.system(), "architecture": platform.machine(),
             "sqlite": sqlite3.sqlite_version, "mcp_sdk": version("mcp"),
             "cpu_affinity_count": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
-            "journal_sha256": hashlib.sha256((ROOT / "agentic/business_journal.py").read_bytes()).hexdigest(),
+            "journal_sha256": hashlib.sha256((ROOT / "agentic/business/journal.py").read_bytes()).hexdigest(),
             "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         },
         "seed": args.seed, "tenants": list(TENANTS),

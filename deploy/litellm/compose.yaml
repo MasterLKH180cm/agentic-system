@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
 
   litellm:
-    image: ghcr.io/berriai/litellm:v1.110.2@sha256:ef798594ca3db8d81bad2e1439f536f49b71fe095ee9f20416f5e149b4e22035
+    image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
     profiles: [litellm]
     env_file: ../../data/litellm/proxy.env
     command: [--config, /gateway/config.yaml, --host, '0.0.0.0', --port, '4000',

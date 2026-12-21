@@ -2,7 +2,7 @@
 
 Install a verified official Cosign binary first. This command performs no
 deployment and does not disable signature, certificate or transparency checks.
-The identity comes from the v1.110.2 release notes, which supersede the older
+The identity comes from the v1.114.2 release notes, which supersede the older
 key-based instructions on the generic Docker security page.
 """
 import argparse
@@ -16,10 +16,10 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "ghcr.io/berriai/litellm:v1.110.2@sha256:ef798594ca3db8d81bad2e1439f536f49b71fe095ee9f20416f5e149b4e22035"
+IMAGE = "ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3"
 IDENTITY = "https://github.com/BerriAI/project-releaser/.github/workflows/release.yml@refs/heads/main"
 ISSUER = "https://token.actions.githubusercontent.com"
-RELEASE = "https://github.com/BerriAI/litellm/releases/tag/v1.110.2"
+RELEASE = "https://github.com/BerriAI/litellm/releases/tag/v1.114.2"
 
 
 def verify(cosign: str) -> dict:

@@ -460,7 +460,7 @@ class MCPManager:
                 return await self._catalog(session)
         except (MCPContractError, MCPConfigurationError, MCPTransportError, MCPAuthorizationError):
             raise
-        except Exception as exc:  # noqa: BLE001 - optional SDK and task-group errors cross a redaction boundary
+        except Exception as exc:
             raise _safe_protocol_error(exc, "MCP discovery failed; check the approved target and credentials") from None
 
     def snapshot(self, tenant: str, subject: str) -> list[dict]:
@@ -576,7 +576,7 @@ class MCPManager:
             return value
         except (MCPContractError, MCPConfigurationError, MCPTransportError, MCPToolError, MCPAuthorizationError):
             raise
-        except Exception as exc:  # noqa: BLE001 - optional SDK and task-group errors cross a redaction boundary
+        except Exception as exc:
             raise _safe_protocol_error(exc, "MCP tool call failed; upstream details were withheld") from None
 
 

@@ -24,12 +24,12 @@ class BusinessTool:
 
 
 def select_tools(domains=(), names=(), database=None, tenant=None):
-    from agentic.business_office import TOOLS as office
-    from agentic.business_operations import TOOLS as operations
+    from agentic.business.office import TOOLS as office
+    from agentic.business.operations import TOOLS as operations
 
     entries = [BusinessTool(domain, fn, example, True) for domain, fn, example in (*office, *operations)]
     if database is not None:
-        from agentic.business_journal import build_tools
+        from agentic.business.journal import build_tools
         if not Path(database).is_absolute() or not tenant:
             raise ValueError("A business journal requires an absolute database path and explicit tenant")
         entries.extend(BusinessTool(*entry) for entry in build_tools(Path(database), tenant))

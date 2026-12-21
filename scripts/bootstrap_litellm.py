@@ -107,7 +107,7 @@ def create(directory: Path, upstream_url="http://host.docker.internal:8080/v1", 
             routes[0]["supports_json_schema"] = True
         write(directory / "routes.json", json.dumps(routes, indent=2) + "\n", 0o644)
         write(directory / "manifest.json", json.dumps({"schema_version": 1, "model_alias": preset["alias"],
-              "gateway_version": "1.110.2", "upstream_endpoint_configured": True,
+              "gateway_version": "1.114.2", "upstream_endpoint_configured": True,
               "inference_executed": False, "tls_server_valid_days": 90}, indent=2) + "\n", 0o644)
         for filename in ("server.csr", "server.ext", "ca.srl"):
             (directory / filename).unlink()
