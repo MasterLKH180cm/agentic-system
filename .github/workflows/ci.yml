@@ -346,6 +346,35 @@ jobs:
           uv pip check --python .venv/bin/python
           python tests/e2e_langgraph.py
 
+  local-launcher:
+    name: Local launcher (${{ matrix.installer }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        installer: [uv, pip]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: matrix.installer == 'uv'
+        with:
+          version: "0.13.9"
+      - name: Test portable install, login, workflow and restart
+        run: python tests/e2e_launcher.py ${{ matrix.installer }}
+      - uses: actions/checkout@v4
+        with:
+          repository: MasterLKH180cm/RAGs
+          ref: 625b4b5e1c44d0e1a3fa1b88492f83d73ecd8370
+          path: external/RAGs
+      - name: Test editable sibling checkouts
+        run: |
+          mv external/RAGs ../RAGs
+          python tests/e2e_launcher.py ${{ matrix.installer }} --local
+
   docker-compose:
     name: Docker Compose full stack
     runs-on: ubuntu-latest
@@ -372,6 +401,10 @@ jobs:
         run: docker compose up -d --build --wait
       - name: Exercise native vector storage, independent execution and restart persistence
         run: python scripts/check_compose.py --live --report reports/testing/compose-stack.json
+      - name: Verify both UIs and authenticated admin login with the local overlay
+        run: |
+          docker compose -f compose.yaml -f compose.local.yaml up -d --wait
+          python tests/e2e_launcher.py compose
       - name: Publish configuration and actual stack evidence
         uses: actions/upload-artifact@v4
         if: always()

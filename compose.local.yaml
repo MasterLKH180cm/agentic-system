@@ -1,0 +1,7 @@
+# Local development only. Keep the loopback bindings from compose.yaml.
+services:
+  rags:
+    environment:
+      RAGS_ENV: development
+      RAGS_ADMIN_ENABLED: "true"
+      RAGS_ADMIN_DEV_HTTP: "true"

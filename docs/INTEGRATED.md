@@ -13,6 +13,17 @@ checks, and the existing standalone, approval, cancellation and trace suites.
 Keep the gateway optional, keep separate virtual keys and budgets, and never
 add a second scheduler for LangGraph or a second tracing pipeline for LangSmith.
 
+## Local launcher contract
+
+One command must start both authenticated UIs, both APIs and an independent
+worker on loopback. The portable script verifies fixed source archives before
+installation. Only an explicit `--local` may install adjacent editable checkouts.
+Each installer caches its own environment. SQLite data and role-specific keys
+must survive Ctrl+C and a warm restart. A busy port must fail before installing.
+Use synthetic evidence to verify that a workflow can answer after the restart.
+The Docker development overlay must allow local admin login without changing
+the default deployment or disabling authentication.
+
 ## Deployment and upgrade
 
 | Deployment | Owner | Configuration |
