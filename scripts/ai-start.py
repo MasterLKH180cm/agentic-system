@@ -22,12 +22,12 @@ HOME = Path.home() / ".rag-agent-local"
 HOST = "127.0.0.1"
 SOURCES = {
     "RAGs": (
-        "625b4b5e1c44d0e1a3fa1b88492f83d73ecd8370",
-        "aee3ebe87865d07d98944c4d9e1f14a6979227aac768ca087f862ae9e96449b2",
+        "02efec5d00e505380c8abb37ca0f2109b22b40dc",
+        "340b0132fcbcbe44b30ee8d6171743358ce178ccbd7f23f3601e75d200f20bf6",
     ),
     "agentic-system": (
-        "c2547442da433c20fbc8b7b884d2b8ab237a2b79",
-        "b5d5c077ebcf9cb4944efca7219d08457df42e8cfc89cae1bbe5aeea90fe705c",
+        "8af9f3a4264b28852b95a0336bd3cbe67fe9ab50",
+        "01afa997defe399d888d9716a810df262c6906878137a882c639fb7b6c016dfd",
     ),
 }
 
