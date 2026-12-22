@@ -12,6 +12,8 @@ execute typed tools; the companion [RAGs](https://github.com/MasterLKH180cm/RAGs
 service owns document ingestion and retrieval. The local stack works without
 paid model credentials.
 
+**[Start both apps with uv, pip or Docker](#start-both-apps-locally)** · [Default deployment](#quick-start)
+
 Version 0.5 adds bounded PostgreSQL pooling, tenant/run locks, safe mixed-version
 `SKIP LOCKED` scheduling and an explicit Inkling 2 Mini profile; see the
 [v0.5 specification](docs/SPEC_V05.md). Version 0.4 adds operator feature controls and a PostgreSQL/pgvector deployment; see the [v0.4 specification](docs/SPEC_V04.md). Version 0.3 preserves evidence refusals across retrieval, synthesis, loops,
@@ -30,6 +32,84 @@ both applications; default Agentic generation stays offline and RAG embeddings
 stay local unless explicitly configured otherwise.
 
 [Trace workflows in Phoenix or LangSmith, audit tool calls and test routing prompts](docs/AI_QUALITY.md) · [Implementation plan](docs/AI_QUALITY_PLAN.md) · [Quality checks and release limits](docs/QUALITY_RELEASE.md)
+
+## Start both apps locally
+
+The [shared launcher](scripts/ai-start.py) starts RAGs, the Agent API and a worker with
+SQLite and offline models. It serves both frontends. No Node.js, GPU or model
+account is required. Allow network access for the first install and leave
+ports 8000 and 8001 free. Choose **one** method.
+
+### Single file with uv or pip
+
+[Download ai-start.py](https://raw.githubusercontent.com/MasterLKH180cm/agentic-system/master/scripts/ai-start.py)
+into an empty directory or use the following command. Review the script before running it.
+
+```sh
+curl -fL https://raw.githubusercontent.com/MasterLKH180cm/agentic-system/master/scripts/ai-start.py -o ai-start.py
+```
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), including Python setup:
+
+```sh
+uv run --no-project --python 3.12 ai-start.py uv
+```
+
+With Python 3.11+ and venv/pip:
+
+```sh
+python3 ai-start.py pip
+```
+
+On Windows use `py -3.12 ai-start.py pip` with Python 3.12 installed.
+Omit the final installer argument to prefer uv and fall back to pip when
+uv is absent. The launcher verifies the SHA-256 of each pinned project archive,
+then installs dependencies in a private virtual environment. Press **Ctrl+C**
+to stop all three processes. Run the same command to reuse the installation,
+SQLite files and keys in `~/.rag-agent-local/`.
+
+### From source or with Docker Compose
+
+For either option, clone the two repositories **side by side** once.
+If you already have both, start in the `agentic-system` directory.
+
+```sh
+git clone https://github.com/MasterLKH180cm/RAGs.git
+git clone https://github.com/MasterLKH180cm/agentic-system.git
+cd agentic-system
+```
+
+For development, use the checked-out code in editable mode. Only use trusted
+checkouts. This shares SQLite data and keys with the single-file launcher.
+
+```sh
+python3 scripts/ai-start.py --local
+```
+
+For PostgreSQL/pgvector, use Docker Compose with `--wait` support and Python
+3.11+ on Linux, macOS or WSL. Bootstrap **once** in a fresh checkout. On
+subsequent starts run only the second line.
+
+```sh
+python3 scripts/bootstrap_compose.py
+docker compose -f compose.yaml -f compose.local.yaml up -d --build --wait
+```
+
+Stop with `docker compose -f compose.yaml -f compose.local.yaml down`.
+Keep the volumes and generated configuration for the next start. Docker has
+separate data and keys. The local overlay enables HTTP admin login on loopback.
+Keep it off public hosts. The default Compose deployment leaves RAG Admin disabled.
+
+### Open the apps
+
+Use the corresponding key from **`~/.rag-agent-local/client.json`** (uv/pip)
+or **`agentic-system/data/client.env`** (Docker). Keep these files private.
+The requester and approver have separate keys.
+
+| App | Sign in with | API docs | Check |
+| --- | --- | --- | --- |
+| [Agent UI](http://127.0.0.1:8001/) | `AGENT_API_KEY` | [Agent](http://127.0.0.1:8001/docs) | [Live](http://127.0.0.1:8001/live) |
+| [RAG Admin](http://127.0.0.1:8000/admin/) | `RAGS_API_KEY` | [RAGs](http://127.0.0.1:8000/docs) | [Live](http://127.0.0.1:8000/live) |
 
 ## Contents
 
