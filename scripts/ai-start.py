@@ -24,12 +24,12 @@ HOST = "127.0.0.1"
 FERMION_PORT = 18082
 SOURCES = {
     "RAGs": (
-        "02efec5d00e505380c8abb37ca0f2109b22b40dc",
-        "340b0132fcbcbe44b30ee8d6171743358ce178ccbd7f23f3601e75d200f20bf6",
+        "84809531150b0cb22e8fb20c0edd92897742085f",
+        "7c2c3f696bae764f6de2d16fff83b53c6a390fc28bf4fba6a75d157dc6d5519a",
     ),
     "agentic-system": (
-        "8af9f3a4264b28852b95a0336bd3cbe67fe9ab50",
-        "01afa997defe399d888d9716a810df262c6906878137a882c639fb7b6c016dfd",
+        "107937cdfdcb7cf1e501576240f895d560fc89d7",
+        "23b61ba74761ce76b3011f08d7c2b46168840022acd229ccb7da3ceea810e713",
     ),
 }
 

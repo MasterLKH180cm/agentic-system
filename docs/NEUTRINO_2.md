@@ -42,6 +42,12 @@ curl --noproxy '*' -fsS http://127.0.0.1:18082/v1/models
 python3 scripts/ai-start.py --local --neutrino-2
 ```
 
+For a single-file install, save [this revision of ai-start.py](../scripts/ai-start.py)
+and review it. Run `python3 ai-start.py --neutrino-2` or
+`uv run --no-project --python 3.12 ai-start.py uv --neutrino-2` instead of
+using `--local`. The launcher verifies the two pinned source archives on
+first install. Optional Collider setup below uses the sibling checkouts.
+
 The launcher checks for a single `neutrino-2` with at least 24,576 context
 tokens. It starts the [RAG admin](http://127.0.0.1:8000/admin/), the
 [Agent UI](http://127.0.0.1:8001/) and a separate worker. Use the matching
