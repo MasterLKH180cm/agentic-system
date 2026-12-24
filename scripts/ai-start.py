@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import urllib.request
 
 HOME = Path.home() / ".rag-agent-local"
 HOST = "127.0.0.1"
+FERMION_PORT = 18082
 SOURCES = {
     "RAGs": (
         "02efec5d00e505380c8abb37ca0f2109b22b40dc",
@@ -90,19 +92,48 @@ def install(method, local):
     return str(python)
 
 
-def credentials():
-    file = HOME / "client.json"
+def credentials(*, reader=False):
+    file = HOME / ("mcp-reader.json" if reader else "client.json")
     if not file.exists():
-        keys = {
-            name: secrets.token_urlsafe(32)
-            for name in ("AGENT_API_KEY", "RAGS_API_KEY", "AGENT_APPROVER_API_KEY", "AGENT_MCP_ADMIN_API_KEY")
-        }
+        names = ("RAGS_API_KEY",) if reader else (
+            "AGENT_API_KEY", "RAGS_API_KEY", "AGENT_APPROVER_API_KEY", "AGENT_MCP_ADMIN_API_KEY",
+        )
+        keys = {name: secrets.token_urlsafe(32) for name in names}
         with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
             json.dump(keys, stream, indent=2)
     return json.loads(file.read_text())
 
 
-def settings(keys):
+def check_neutrino():
+    # Direct connection only. A redirect, login page or other resident model
+    # must never be treated as the requested local server.
+    connection = http.client.HTTPConnection(HOST, FERMION_PORT, timeout=5)
+    try:
+        connection.request("GET", "/v1/models", headers={"Accept": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError
+        payload = json.loads(raw)
+        models = payload.get("data") if isinstance(payload, dict) else None
+        if (not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict)
+                or models[0].get("id") != "neutrino-2"):
+            raise ValueError
+        window = models[0].get("context_window")
+        if type(window) is not int or window < 24576:
+            raise ValueError
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        raise RuntimeError(
+            f"無法確認本機 Neutrino-2。請先執行 fermion serve neutrino-2 --host {HOST} "
+            f"--port {FERMION_PORT} --ctx 32k --kv auto"
+        ) from None
+    finally:
+        connection.close()
+
+
+def settings(keys, *, neutrino=False):
     # 從乾淨的本機設定起跑，不載入現有服務的資料庫、雲端模型金鑰或 .env。
     local = {
         k: v
@@ -129,14 +160,20 @@ def settings(keys):
     local.update(AI_PLATFORM_MODE="integrated", NO_PROXY="localhost,127.0.0.1")
     evidence = secrets.token_urlsafe(32)
     admin = keys["RAGS_API_KEY"]
+    roles = {admin: ["admin"], evidence: ["evidence"]}
+    if neutrino:
+        reader = credentials(reader=True)["RAGS_API_KEY"]
+        if not isinstance(reader, str) or len(reader) < 32 or reader in keys.values() or reader in roles:
+            raise RuntimeError("請檢查獨立的 MCP 唯讀金鑰。")
+        roles[reader] = ["mcp_reader"]
     rag = dict(
         local,
         RAGS_ENV="development",
         RAGS_DB_PATH=str(HOME / "rags.db"),
         RAGS_ADMIN_ENABLED="true",
         RAGS_ADMIN_DEV_HTTP="true",
-        RAGS_KEYS_JSON=json.dumps({admin: "local", evidence: "local"}),
-        RAGS_KEY_ROLES_JSON=json.dumps({admin: ["admin"], evidence: ["evidence"]}),
+        RAGS_KEYS_JSON=json.dumps(dict.fromkeys(roles, "local")),
+        RAGS_KEY_ROLES_JSON=json.dumps(roles),
         RAGS_MODEL_PROVIDER="extractive",
         RAGS_EMBEDDING_PROVIDER="local",
     )
@@ -151,6 +188,29 @@ def settings(keys):
         AGENT_MCP_ADMIN_KEYS_JSON=json.dumps({keys["AGENT_MCP_ADMIN_API_KEY"]: "local"}),
         AGENT_RAG_KEYS_JSON=json.dumps({"local": evidence}),
     )
+    if neutrino:
+        endpoint = f"http://{HOST}:{FERMION_PORT}/v1"
+        rag.update(
+            RAGS_MODEL_PROVIDER="openai",
+            RAGS_GENERATION_MODEL="fermion/neutrino-2",
+            RAGS_GENERATION_BASE_URL=endpoint,
+            RAGS_GENERATION_PROTOCOL="fermion",
+            RAGS_GENERATION_AUTH_MODE="none",
+            RAGS_REASONING_EFFORT="low",
+            RAGS_GENERATION_TOKENIZER_JSON='{"backend":"utf8_bytes"}',
+            RAGS_CONTEXT_BUDGET="24576",
+            RAGS_OUTPUT_BUDGET="2048",
+            RAGS_FEATURES_JSON='{"image_captioning":false}',
+        )
+        # Agentic owns planning and synthesis. Evidence requests stay retrieval-only.
+        agent.update(
+            AGENT_MODEL_ROUTES_JSON=json.dumps([{
+                "name": "neutrino-2-local", "preset": "neutrino-2-local",
+                "auth_mode": "none", "base_url": endpoint,
+            }]),
+            AGENT_MAX_MODEL_OUTPUT_TOKENS="2048",
+            AGENT_MAX_MODEL_TOKENS="24576",
+        )
     return rag, agent
 
 
@@ -213,6 +273,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("installer", choices=["auto", "uv", "pip"], default="auto", nargs="?")
     parser.add_argument("--local", action="store_true", help="使用相鄰的 RAGs 與 agentic-system 原始碼")
+    parser.add_argument("--neutrino-2", action="store_true",
+                        help="兩個服務共用已啟動的本機 Fermion Neutrino-2，預設仍離線")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         raise RuntimeError("需使用 Python 3.11 以上，建議 Python 3.12。")
@@ -229,8 +291,11 @@ def main():
                 sock.listen(1)
             except OSError as error:
                 raise RuntimeError(f"Port {port} 無法使用，請先停止使用此連接埠的服務。") from error
+    if args.neutrino_2:
+        check_neutrino()
+        print(f"共用本機 Neutrino-2  http://{HOST}:{FERMION_PORT}/v1", flush=True)
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-    launch(install(method, args.local), *settings(credentials()))
+    launch(install(method, args.local), *settings(credentials(), neutrino=args.neutrino_2))
 
 
 if __name__ == "__main__":

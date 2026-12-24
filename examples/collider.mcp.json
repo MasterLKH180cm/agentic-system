@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "knowledge": {
+      "command": "python",
+      "args": ["-I", "-m", "rags.mcp_server"],
+      "env": {
+        "RAGS_URL": "http://127.0.0.1:8000",
+        "RAGS_FEATURES_JSON": "{\"model_generation\":false}",
+        "AGENT_API_KEY": ""
+      },
+      "prefix": true
+    },
+    "workflows": {
+      "command": "python",
+      "args": ["-I", "-m", "agentic.mcp_server"],
+      "env": {"AGENT_URL": "http://127.0.0.1:8001", "RAGS_API_KEY": ""},
+      "prefix": true
+    }
+  }
+}

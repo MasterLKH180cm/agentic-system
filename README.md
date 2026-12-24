@@ -35,6 +35,10 @@ stay local unless explicitly configured otherwise.
 
 ## Start both apps locally
 
+For a shared local Fermion server, follow the [Neutrino-2 and Collider guide](docs/NEUTRINO_2.md).
+Use `python3 scripts/ai-start.py --local --neutrino-2` with sibling checkouts.
+The default launcher stays offline.
+
 The [shared launcher](scripts/ai-start.py) starts RAGs, the Agent API and a worker with
 SQLite and offline models. It serves both frontends. No Node.js, GPU or model
 account is required. Allow network access for the first install and leave
@@ -172,6 +176,7 @@ dependencies, configuration and model assets before execution.
 | `openai` | OpenAI-compatible `/chat/completions`; default `gpt-4.1-mini` | Model ID, endpoint and credential are operator-selected |
 | `anthropic` | Native `/messages`; default `claude-sonnet-4-5` | Separate Anthropic adapter and credential |
 | `inkling` | Hosted Tinker preset, `thinkingmachines/Inkling-2-Mini` | `TINKER_API_KEY` or its `_FILE`; preset reasoning effort `high` |
+| [`neutrino-2-local` route preset](docs/NEUTRINO_2.md) | Fermion `neutrino-2` on loopback port 18082 | Start the model separately for planning and synthesis |
 | `inkling-local` route preset | Self-hosted `thinkingmachines/Inkling-2-Mini`; default `http://127.0.0.1:8080/v1` | Configure a route and start the model server separately |
 | LiteLLM deployment | Approved aliases such as `gateway/inkling-2-mini-iq4nl-v1` and the Qwen recipe `gateway/qwen3-1.7b-q8_0-v1` | Optional external proxy behind the OpenAI-compatible adapter |
 
@@ -188,7 +193,7 @@ OpenAI-compatible routes may declare `supports_json_schema:true`; all candidate
 routes must support the requested contract, and outputs are validated locally.
 Schema size, nesting and expansion are bounded; external references are rejected.
 OpenAI-compatible output defaults to `max_completion_tokens`, with an explicit
-`max_tokens` option; the local Inkling preset selects `max_tokens`.
+`max_tokens` option; the local Inkling and Neutrino-2 presets select `max_tokens`.
 
 Model budgets default to **12,000 accounting units per run** and **1,000 output
 tokens per call**. Full prompt/schema inputs use conservative UTF-8-byte

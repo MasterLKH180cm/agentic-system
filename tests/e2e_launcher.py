@@ -19,14 +19,14 @@ SCRIPT = ROOT / "scripts/ai-start.py"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def call(port, path, token=None, body=None):
+def call(port, path, token=None, body=None, *, timeout=10):
     origin = f"http://127.0.0.1:{port}"
     headers = {"Origin": origin, "Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(origin + path, headers=headers, data=data)
-    with HTTP.open(request, timeout=10) as response:
+    with HTTP.open(request, timeout=timeout) as response:
         if response.headers.get_content_type() == "application/json":
             return json.load(response)
         return response.read()
@@ -47,7 +47,7 @@ def check_interfaces(keys):
     call(8001, "/capabilities", keys["AGENT_API_KEY"])
 
 
-def check_workflow(keys, document, first):
+def check_workflow(keys, document, first, *, neutrino=False):
     rag, agent = keys["RAGS_API_KEY"], keys["AGENT_API_KEY"]
     if first:
         call(
@@ -61,14 +61,23 @@ def check_workflow(keys, document, first):
             },
         )
     assert call(8000, "/documents/" + document, rag)["title"] == "Policy"
+    if neutrino:
+        result = call(8000, "/query", rag, {
+            "question": "What is the session timeout?", "mode": "sparse", "generate": True,
+        }, timeout=100)
+        assert "30 minutes" in result["answer"]
+        assert any(c["document_id"] == document for c in result["citations"])
     workflow = call(8001, "/workflows", agent, {"goal": "What is the session timeout?"})
-    for _ in range(100):
+    for _ in range(800 if neutrino else 100):
         run = call(8001, "/workflows/" + workflow["id"], agent)
         if run["status"] in ("completed", "failed"):
             break
         time.sleep(0.25)
     assert run["status"] == "completed", run["status"]
-    assert "30 minutes" in run["steps"][-1]["result"]["answer"]
+    answer = run["steps"][-1]["result"]
+    assert "30 minutes" in answer["answer"]
+    if neutrino:
+        assert any(c["document_id"] == document for c in answer["citations"])
 
 
 def exercise(command, home):
@@ -98,7 +107,7 @@ def exercise(command, home):
                 else:
                     assert keys == json.loads(credentials.read_text())
                 check_interfaces(keys)
-                check_workflow(keys, document, label == "install")
+                check_workflow(keys, document, label == "install", neutrino="--neutrino-2" in command)
                 assert not any(value in output.read_text() for value in keys.values())
                 print(label, "UI, authentication, retrieval and workflow passed", flush=True)
             finally:
@@ -112,7 +121,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["uv", "pip", "compose"])
     parser.add_argument("--local", action="store_true")
+    parser.add_argument("--neutrino-2", action="store_true",
+                        help="Require a separately started Fermion server and validate both cited answers")
     args = parser.parse_args()
+    if args.neutrino_2 and args.mode == "compose":
+        parser.error("--neutrino-2 tests the Python launcher only")
     if args.mode == "compose":
         lines = (ROOT / "data/client.env").read_text().splitlines()
         check_interfaces(dict(shlex.split(line)[0].split("=", 1) for line in lines))
@@ -121,6 +134,8 @@ def main():
     command.extend([str(SCRIPT), args.mode])
     if args.local:
         command.append("--local")
+    if args.neutrino_2:
+        command.append("--neutrino-2")
     with tempfile.TemporaryDirectory() as home:
         exercise(command, Path(home))
 

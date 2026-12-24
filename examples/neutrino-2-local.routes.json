@@ -1,0 +1,10 @@
+[
+  {
+    "name": "neutrino-2-local",
+    "preset": "neutrino-2-local",
+    "base_url": "http://127.0.0.1:18082/v1",
+    "auth_mode": "none",
+    "reasoning_effort": "low",
+    "purposes": ["planning", "synthesis"]
+  }
+]

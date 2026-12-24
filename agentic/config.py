@@ -15,6 +15,10 @@ from agentic.features import Features
 from agentic.mcp_management import MCPSettings
 
 LEGACY_OUTPUT_LIMIT = "max_tokens"
+NEUTRINO_PRESET = "neutrino-2-local"
+NEUTRINO_MODEL = "neutrino-2"
+NEUTRINO_BASE_URL = "http://127.0.0.1:18082/v1"
+FERMION_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh"})
 INKLING_MODEL = "thinkingmachines/Inkling-2-Mini"
 INKLING_BASE_URL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
 INKLING_LOCAL_BASE_URL = "http://127.0.0.1:8080/v1"
@@ -104,6 +108,18 @@ class ModelRoute:
     supports_json_schema: bool = False
     solospec_qwen38: bool = False
     local_qwen3: bool = False
+    neutrino_2: bool = False
+
+    def _validate_neutrino(self):
+        # One resident model. Do not let a typo redirect a local request or a
+        # dedicated secret to the ambient OpenAI-compatible endpoint.
+        validate_model_endpoint(self.base_url, unauthenticated=True)
+        if (self.model != NEUTRINO_MODEL or self.output_token_parameter != LEGACY_OUTPUT_LIMIT
+                or not self.supports_json_schema or self.provider != "openai"
+                or not set(self.purposes) <= {"planning", "synthesis"}):
+            raise ValueError("Invalid Neutrino-2 model, purposes or capabilities")
+        if self.reasoning_effort not in FERMION_EFFORTS:
+            raise ValueError("Unsupported Neutrino-2 reasoning_effort")
 
     def _validate_capabilities(self):
         prices = (self.input_cost_per_million, self.output_cost_per_million)
@@ -145,6 +161,8 @@ class ModelRoute:
             raise ValueError("Invalid route purposes")
         self._validate_capabilities()
         self._validate_route_auth()
+        if self.neutrino_2:
+            self._validate_neutrino()
         if self.output_token_parameter is not None and (
             self.provider != "openai" or self.output_token_parameter not in (LEGACY_OUTPUT_LIMIT, "max_completion_tokens")
         ):
@@ -179,6 +197,15 @@ def _expand_preset(entry: dict):
             validate_model_endpoint(entry["base_url"], unauthenticated=True)
         if entry.get("auth_mode", "required") == "required" and not entry.get("api_key_env"):
             raise ValueError("Authenticated synthesis presets require an explicit api_key_env")
+    elif preset == NEUTRINO_PRESET:
+        entry = {
+            "model": NEUTRINO_MODEL, "base_url": NEUTRINO_BASE_URL,
+            "purposes": ["planning", "synthesis"], "reasoning_effort": "low",
+            "supports_json_schema": True, "output_token_parameter": LEGACY_OUTPUT_LIMIT,
+            **entry,
+        }
+        if not entry["base_url"] or not entry["model"]:
+            raise ValueError("Neutrino-2 requires an explicit local endpoint and model")
     elif preset is not None and preset not in ("inkling", "inkling-local"):
         raise ValueError("Unknown model route preset")
     return entry, preset, solospec, local_qwen
@@ -212,6 +239,8 @@ def _route_auth(entry: dict, preset):
         raise ValueError("Invalid route credential environment name")
     if auth_mode == "none" and "api_key_env" in entry:
         raise ValueError("Unauthenticated model routes cannot configure api_key_env")
+    if preset == NEUTRINO_PRESET and auth_mode == "required" and not key_env:
+        raise ValueError("Authenticated Neutrino-2 requires an explicit api_key_env")
     if preset == "inkling-local" and auth_mode == "required" and not key_env:
         raise ValueError("Authenticated local Inkling requires an explicit api_key_env")
     return auth_mode, key_env
@@ -261,7 +290,8 @@ def model_routes(
         # local no-auth routes must never load ambient hosted-provider secrets.
         route = ModelRoute(name, kind, model, base, "", tuple(purposes), *prices, effort,
                            auth_mode, token_parameter, entry.get("ca_file"), entry.get("supports_json_schema", False),
-                           solospec_qwen38=solospec, local_qwen3=local_qwen)
+                           solospec_qwen38=solospec, local_qwen3=local_qwen,
+                           neutrino_2=preset == NEUTRINO_PRESET)
         key = ""
         if require_credentials and auth_mode == "required":
             if key_env:

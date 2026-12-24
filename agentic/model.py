@@ -239,7 +239,14 @@ class ModelGateway:
             )
         else:
             await settle(status="estimated_missing_usage")
+        # Fermion accepts arbitrary requested IDs but reports its resident model.
+        if route.neutrino_2 and data.get("model") != route.model:
+            raise ValueError("Unexpected Fermion model identity")
         text = response_text(route.provider, data)
+        if route.neutrino_2:
+            choice = data["choices"][0]
+            if "finish_reason" not in choice or choice["message"].get("role", "assistant") != "assistant":
+                raise ValueError("Incomplete Fermion response")
         if counts is not None and counts[1] > output_limit:
             raise ValueError("Model exceeded its configured output token limit")
         if format_spec is not None:
